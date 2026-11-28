@@ -1,5 +1,6 @@
 package com.tenri.daftarbelanja.nlu
 
+import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -26,11 +27,20 @@ data class NluInference(
     val totalTokens: Int?,
 )
 
+interface ReceiptScanEngine {
+    suspend fun scanReceipt(imageBytes: ByteArray, mimeType: String = "image/jpeg"): ReceiptScanInference
+}
+
+data class ReceiptScanInference(
+    val scan: ReceiptScanResult,
+    val totalTokens: Int?,
+)
+
 class CodingPortalClient(
     private val apiKeyProvider: () -> String?,
     private val httpClient: OkHttpClient = OkHttpClient(),
     private val debugStore: AiDebugStore? = null,
-) : NluEngine {
+) : NluEngine, ReceiptScanEngine {
     override suspend fun parseCommand(
         transcript: String,
         itemNames: List<String>,
@@ -87,6 +97,60 @@ class CodingPortalClient(
         }
     }
 
+
+    override suspend fun scanReceipt(
+        imageBytes: ByteArray,
+        mimeType: String,
+    ): ReceiptScanInference = withContext(Dispatchers.IO) {
+        val apiKey = apiKeyProvider() ?: throw IllegalStateException("API key belum diatur")
+        val systemPrompt = """
+            Kamu membaca foto struk belanja Indonesia. Keluarkan hanya satu object JSON valid tanpa markdown, penjelasan, atau teks tambahan.
+            Baca nama item persis seperti di struk, quantity, harga satuan, harga total, diskon, total belanja, tunai, dan kembalian.
+            Harga dalam rupiah sebagai number tanpa titik ribuan. Jika nilai tidak terbaca, isi null.
+            JSON harus mengikuti schema ini:
+            $RECEIPT_SCHEMA
+        """.trimIndent()
+        val image64 = Base64.getEncoder().encodeToString(imageBytes)
+        val payload = buildJsonObject {
+            put("model", MODEL_ID)
+            put("stream", false)
+            putJsonArray("messages") {
+                add(buildJsonObject {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                })
+                add(buildJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", "Ekstrak struk pada gambar ini sesuai schema.")
+                        })
+                        add(buildJsonObject {
+                            put("type", "image_url")
+                            putJsonObject("image_url") {
+                                put("url", "data:$mimeType;base64,$image64")
+                            }
+                        })
+                    }
+                })
+            }
+        }
+
+        val payloadJson = payload.toString()
+        debugStore?.recordRequest(payloadJson)
+        try {
+            val body = postJson(CHAT_COMPLETIONS_URL, apiKey, payloadJson)
+            debugStore?.recordResponse(body)
+            val response = parseChatCompletionResponse(body)
+            val output = response.outputText ?: throw IllegalStateException("Coding Portal tidak mengembalikan output")
+            ReceiptScanInference(parseReceiptScanPayload(output), response.totalTokens)
+        } catch (error: Exception) {
+            debugStore?.recordError(error.message ?: error.javaClass.simpleName)
+            throw error
+        }
+    }
+
     private fun postJson(url: String, apiKey: String, payload: String): String {
         val request = Request.Builder()
             .url(url)
@@ -107,6 +171,38 @@ class CodingPortalClient(
     private companion object {
         const val MODEL_ID = "deepseek-v4.1-flash"
         const val CHAT_COMPLETIONS_URL = "https://coding-portal.premiumportal.id/api/v1/chat/completions"
+
+        const val RECEIPT_SCHEMA = """
+        {
+          "type":"object",
+          "additionalProperties":false,
+          "properties":{
+            "store":{"type":["string","null"]},
+            "date":{"type":["string","null"]},
+            "items":{
+              "type":"array",
+              "items":{
+                "type":"object",
+                "additionalProperties":false,
+                "properties":{
+                  "name":{"type":"string"},
+                  "quantity":{"type":["number","null"]},
+                  "unit":{"type":["string","null"]},
+                  "unit_price":{"type":["number","null"]},
+                  "total_price":{"type":["number","null"]}
+                },
+                "required":["name","quantity","unit","unit_price","total_price"]
+              }
+            },
+            "total_item":{"type":["number","null"]},
+            "total_discount":{"type":["number","null"]},
+            "total_shopping":{"type":["number","null"]},
+            "cash":{"type":["number","null"]},
+            "change":{"type":["number","null"]}
+          },
+          "required":["store","date","items","total_item","total_discount","total_shopping","cash","change"]
+        }
+        """
 
         const val COMMAND_SCHEMA = """
         {

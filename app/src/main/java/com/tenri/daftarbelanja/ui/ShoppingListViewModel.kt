@@ -5,6 +5,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.tenri.daftarbelanja.data.ReceiptEntity
+import com.tenri.daftarbelanja.data.ReceiptItemEntity
+import com.tenri.daftarbelanja.data.ReceiptRepository
+import com.tenri.daftarbelanja.data.ReceiptWithItems
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
 import com.tenri.daftarbelanja.data.ShoppingListRepository
 import com.tenri.daftarbelanja.nlu.AiDebugExchange
@@ -12,11 +16,13 @@ import com.tenri.daftarbelanja.nlu.AiDebugStore
 import com.tenri.daftarbelanja.nlu.CommandResult
 import com.tenri.daftarbelanja.nlu.NluEngine
 import com.tenri.daftarbelanja.nlu.ParsedNlu
+import com.tenri.daftarbelanja.nlu.ReceiptScanEngine
 import com.tenri.daftarbelanja.nlu.ShoppingCommandExecutor
 import com.tenri.daftarbelanja.security.ApiKeyStore
 import com.tenri.daftarbelanja.security.normalizeCodingPortalApiKey
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +53,8 @@ class ShoppingListViewModel(
     private val nluEngine: NluEngine? = null,
     private val aiDebugStore: AiDebugStore = AiDebugStore(),
     private val themeStore: ThemeStore? = null,
+    private val receiptRepository: ReceiptRepository? = null,
+    private val receiptScanEngine: ReceiptScanEngine? = null,
 ) : ViewModel() {
     private val commandExecutor = ShoppingCommandExecutor(repository)
     private var lastAffectedName: String? = null
@@ -80,6 +88,14 @@ class ShoppingListViewModel(
 
     private val _themeMode = MutableStateFlow(themeStore?.read() ?: ThemeMode.SYSTEM)
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    val receiptHistory: StateFlow<List<ReceiptWithItems>> = (
+        receiptRepository?.observeReceiptsWithItems() ?: flowOf(emptyList())
+        ).stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
 
     val aiDebugExchange: StateFlow<AiDebugExchange?> = aiDebugStore.lastExchange
 
@@ -170,6 +186,72 @@ class ShoppingListViewModel(
         }
     }
 
+
+    fun scanReceipt(imageBytes: ByteArray, mimeType: String = "image/jpeg") {
+        if (imageBytes.isEmpty()) return
+        if (!_apiKeyConfigured.value) {
+            _commandState.value = CommandUiState(
+                message = "Coding Portal API key belum diatur.",
+                isClarification = true,
+            )
+            return
+        }
+        val scanEngine = receiptScanEngine ?: return
+        val receipts = receiptRepository ?: return
+
+        _commandState.update {
+            it.copy(message = null, isProcessing = true, isClarification = false)
+        }
+        viewModelScope.launch {
+            val startedAt = System.nanoTime()
+            val result = runCatching {
+                val inference = scanEngine.scanReceipt(imageBytes, mimeType)
+                val scan = inference.scan
+                val receipt = ReceiptEntity(
+                    storeName = scan.store,
+                    receiptDate = scan.date,
+                    totalItems = scan.totalItems,
+                    totalDiscount = scan.totalDiscount,
+                    totalShopping = scan.totalShopping,
+                    cash = scan.cash,
+                    change = scan.change,
+                    createdAt = 0,
+                )
+                val items = scan.items.map { item ->
+                    ReceiptItemEntity(
+                        receiptId = 0,
+                        name = item.name,
+                        quantity = item.quantity,
+                        unit = item.unit,
+                        unitPrice = item.unitPrice,
+                        totalPrice = item.totalPrice,
+                    )
+                }
+                receipts.saveReceipt(receipt, items)
+                scan to inference.totalTokens
+            }
+            val latencyMs = (System.nanoTime() - startedAt) / 1_000_000
+
+            result.fold(
+                onSuccess = { (scan, totalTokens) ->
+                    val storePart = scan.store?.takeIf { it.isNotBlank() }?.let { " dari $it" }.orEmpty()
+                    _commandState.value = CommandUiState(
+                        message = "${scan.items.size} item struk$storePart tersimpan di history.",
+                        latencyMs = latencyMs,
+                        totalTokens = totalTokens,
+                    )
+                },
+                onFailure = { error ->
+                    _commandState.value = CommandUiState(
+                        message = error.scanUserMessage(),
+                        isClarification = true,
+                        latencyMs = latencyMs,
+                    )
+                },
+            )
+        }
+    }
+
     fun saveApiKey(rawKey: String): Boolean {
         val normalizedKey = normalizeCodingPortalApiKey(rawKey)
         if (normalizedKey == null) {
@@ -206,6 +288,13 @@ class ShoppingListViewModel(
         else -> "Perintah gagal diproses. Coba lagi."
     }
 
+    private fun Throwable.scanUserMessage(): String = when {
+        this is IOException -> "Tidak bisa terhubung ke Coding Portal. Cek koneksi internet."
+        message?.contains("HTTP 401") == true -> "Coding Portal API key tidak valid atau tidak aktif."
+        message?.contains("HTTP 429") == true -> "Limit Coding Portal sedang penuh. Coba lagi sebentar lagi."
+        else -> "Struk gagal diproses. Coba foto yang lebih jelas."
+    }
+
     private fun String.apiKeyHint(): String = "••••${takeLast(4)}"
 
     companion object {
@@ -215,8 +304,20 @@ class ShoppingListViewModel(
             nluEngine: NluEngine? = null,
             aiDebugStore: AiDebugStore = AiDebugStore(),
             themeStore: ThemeStore? = null,
+            receiptRepository: ReceiptRepository? = null,
+            receiptScanEngine: ReceiptScanEngine? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ShoppingListViewModel(repository, apiKeyStore, nluEngine, aiDebugStore, themeStore) }
+            initializer {
+                ShoppingListViewModel(
+                    repository,
+                    apiKeyStore,
+                    nluEngine,
+                    aiDebugStore,
+                    themeStore,
+                    receiptRepository,
+                    receiptScanEngine,
+                )
+            }
         }
     }
 }

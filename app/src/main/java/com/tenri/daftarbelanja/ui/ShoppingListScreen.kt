@@ -89,6 +89,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tenri.daftarbelanja.data.ReceiptWithItems
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
 import com.tenri.daftarbelanja.nlu.AiDebugExchange
 import kotlin.math.roundToInt
@@ -102,9 +103,14 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
     val commandState by viewModel.commandState.collectAsStateWithLifecycle()
     val aiDebugExchange by viewModel.aiDebugExchange.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val receiptHistory by viewModel.receiptHistory.collectAsStateWithLifecycle()
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showReceiptHistory by rememberSaveable { mutableStateOf(false) }
     var isVoiceCapturing by remember { mutableStateOf(false) }
     val commandFieldState = rememberTextFieldState()
+    val receiptImageLaunchers = rememberReceiptImageLaunchers { image ->
+        viewModel.scanReceipt(image.bytes, image.mimeType)
+    }
 
     val pendingItems = remember(state.items) { state.items.filterNot { it.isBought } }
     val boughtItems = remember(state.items) { state.items.filter { it.isBought } }
@@ -161,9 +167,19 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
             onSubmit = { viewModel.processTextCommand(it) },
             onDismissFeedback = viewModel::dismissCommandMessage,
             onVoiceCaptureChanged = { isVoiceCapturing = it },
+            onOpenCameraScan = receiptImageLaunchers.openCamera,
+            onOpenGalleryScan = receiptImageLaunchers.openGallery,
+            onOpenReceiptHistory = { showReceiptHistory = true },
             onTranscript = { transcript, sttLatencyMs, engineLabel ->
                 viewModel.processTextCommand(transcript, sttLatencyMs, engineLabel)
             },
+        )
+    }
+
+    if (showReceiptHistory) {
+        ReceiptHistoryDialog(
+            receipts = receiptHistory,
+            onDismiss = { showReceiptHistory = false },
         )
     }
 
@@ -661,6 +677,9 @@ private fun CommandDock(
     onSubmit: (String) -> Unit,
     onDismissFeedback: () -> Unit,
     onVoiceCaptureChanged: (Boolean) -> Unit,
+    onOpenCameraScan: () -> Unit,
+    onOpenGalleryScan: () -> Unit,
+    onOpenReceiptHistory: () -> Unit,
     onTranscript: (String, Long, String) -> Unit,
 ) {
     Surface(
@@ -695,6 +714,14 @@ private fun CommandDock(
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(10.dp))
+                    ReceiptScanButton(
+                        enabled = !commandState.isProcessing && !isVoiceCapturing,
+                        scanEnabled = enabled,
+                        onOpenCamera = onOpenCameraScan,
+                        onOpenGallery = onOpenGalleryScan,
+                        onOpenHistory = onOpenReceiptHistory,
+                    )
+                    Spacer(Modifier.width(10.dp))
                     VoiceInputButton(
                         enabled = enabled,
                         isProcessing = commandState.isProcessing,
@@ -708,7 +735,7 @@ private fun CommandDock(
                         isVoiceCapturing -> "Merekam… ketuk tombol untuk berhenti"
                         commandState.isProcessing -> "Memproses perintah…"
                         !apiKeyConfigured -> "Atur API key untuk mulai menggunakan perintah suara"
-                        else -> "Ketuk mikrofon untuk bicara"
+                        else -> "Ketuk mikrofon untuk bicara atau struk untuk scan"
                     },
                     modifier = Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodySmall,
@@ -716,6 +743,63 @@ private fun CommandDock(
                     textAlign = TextAlign.Center,
                 )
             }
+        }
+    }
+}
+
+
+@Composable
+private fun ReceiptScanButton(
+    enabled: Boolean,
+    scanEnabled: Boolean,
+    onOpenCamera: () -> Unit,
+    onOpenGallery: () -> Unit,
+    onOpenHistory: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        FilledTonalIconButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier.size(56.dp),
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            ),
+        ) {
+            Icon(
+                imageVector = AppIcons.Receipt,
+                contentDescription = "Scan struk",
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Foto struk") },
+                enabled = scanEnabled,
+                onClick = {
+                    expanded = false
+                    onOpenCamera()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Pilih dari galeri") },
+                enabled = scanEnabled,
+                onClick = {
+                    expanded = false
+                    onOpenGallery()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("History struk") },
+                onClick = {
+                    expanded = false
+                    onOpenHistory()
+                },
+            )
         }
     }
 }
@@ -991,6 +1075,130 @@ private fun DebugJsonBlock(title: String, rawText: String) {
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReceiptHistoryDialog(
+    receipts: List<ReceiptWithItems>,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = "History Struk",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (receipts.isEmpty()) {
+                    Text(
+                        text = "Belum ada struk tersimpan. Scan struk dari tombol receipt di bawah.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    receipts.forEach { receiptWithItems ->
+                        ReceiptHistoryCard(receiptWithItems)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup")
+            }
+        },
+    )
+}
+
+@Composable
+private fun ReceiptHistoryCard(receiptWithItems: ReceiptWithItems) {
+    val receipt = receiptWithItems.receipt
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = receipt.storeName ?: "Struk tanpa nama toko",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = receipt.receiptDate ?: "Tanggal tidak terbaca",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = formatRupiah(receipt.totalShopping),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Text(
+                text = "${receipt.totalItems ?: receiptWithItems.items.size} item",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            receiptWithItems.items.forEach { item ->
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val quantityText = formatItemQuantity(item.quantity, item.unit)
+                        if (quantityText != null && item.unitPrice != null) {
+                            Text(
+                                text = "$quantityText × ${formatRupiah(item.unitPrice)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = formatRupiah(item.totalPrice ?: item.unitPrice),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            receipt.totalDiscount?.takeIf { it > 0 }?.let { discount ->
+                Row {
+                    Text(
+                        text = "Diskon",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "- ${formatRupiah(discount)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

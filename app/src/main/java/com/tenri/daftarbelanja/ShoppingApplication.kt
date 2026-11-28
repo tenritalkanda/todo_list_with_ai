@@ -3,6 +3,9 @@ package com.tenri.daftarbelanja
 import android.app.Application
 import androidx.room3.Room
 import com.tenri.daftarbelanja.data.AppDatabase
+import com.tenri.daftarbelanja.data.MIGRATION_1_2
+import com.tenri.daftarbelanja.data.ReceiptRepository
+import com.tenri.daftarbelanja.data.RoomReceiptRepository
 import com.tenri.daftarbelanja.data.RoomShoppingListRepository
 import com.tenri.daftarbelanja.data.ShoppingListRepository
 import com.tenri.daftarbelanja.security.ApiKeyStore
@@ -15,14 +18,18 @@ class ShoppingApplication : Application() {
     lateinit var apiKeyStore: ApiKeyStore
         private set
 
+    lateinit var receiptRepository: ReceiptRepository
+        private set
+
     override fun onCreate() {
         super.onCreate()
         val database = Room.databaseBuilder(
             this,
             AppDatabase::class.java,
             "daftar-belanja.db",
-        ).build()
+        ).addMigrations(MIGRATION_1_2).build()
         repository = RoomShoppingListRepository(database.shoppingItemDao())
+        receiptRepository = RoomReceiptRepository(database.receiptDao())
         apiKeyStore = SecureApiKeyStore(this)
     }
 }

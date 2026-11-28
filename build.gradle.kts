@@ -9,8 +9,8 @@ plugins {
 // key + org harus sama persis dengan project yang dibuat saat onboarding SonarQube Cloud
 sonar {
     properties {
-        property("sonar.projectKey", "todo_list_with_ai")
-        property("sonar.organization", "tenritalkanda")
+        property("sonar.projectKey", "tenritalkanda_todo_list_with_ai")
+        property("sonar.organization", "tenritalkanda-1")
         property("sonar.host.url", "https://sonarcloud.io")
     }
 }

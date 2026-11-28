@@ -116,6 +116,53 @@ class CodingPortalClientTest {
         assertEquals("Coding Portal error HTTP 400", exchange.errorMessage)
     }
 
+
+    @Test
+    fun scanReceiptPostsImageContentPartToCodingPortal() = runTest {
+        val scanPayload = """
+            {
+              "store":"Alfamart",
+              "date":"10-01-2026",
+              "items":[{"name":"CHITATO SP P65G","quantity":1,"unit":null,"unit_price":12900,"total_price":12900}],
+              "total_item":1,
+              "total_discount":0,
+              "total_shopping":12900,
+              "cash":15000,
+              "change":2100
+            }
+        """.trimIndent()
+        val responsePayload = """
+            {
+              "choices":[{"message":{"role":"assistant","content":${kotlinx.serialization.json.Json.encodeToString(scanPayload)}}}],
+              "usage":{"total_tokens":123}
+            }
+        """.trimIndent()
+        val interceptor = CaptureInterceptor(responsePayload)
+        val debugStore = AiDebugStore()
+        val client = CodingPortalClient(
+            apiKeyProvider = { "ppe-sk-test-key" },
+            httpClient = OkHttpClient.Builder().addInterceptor(interceptor).build(),
+            debugStore = debugStore,
+        )
+
+        val result = client.scanReceipt(byteArrayOf(1, 2, 3), mimeType = "image/jpeg")
+
+        val payload = kotlinx.serialization.json.Json.parseToJsonElement(interceptor.body!!).jsonObject
+        assertEquals("deepseek-v4.1-flash", payload.getValue("model").jsonPrimitive.content)
+        val userMessage = payload.getValue("messages").jsonArray[1].jsonObject
+        val content = userMessage.getValue("content").jsonArray
+        assertEquals("text", content[0].jsonObject.getValue("type").jsonPrimitive.content)
+        assertEquals("image_url", content[1].jsonObject.getValue("type").jsonPrimitive.content)
+        assertEquals(
+            "data:image/jpeg;base64,AQID",
+            content[1].jsonObject.getValue("image_url").jsonObject.getValue("url").jsonPrimitive.content,
+        )
+        assertEquals("Alfamart", result.scan.store)
+        assertEquals(12900L, result.scan.items.single().unitPrice)
+        assertEquals(123, result.totalTokens)
+        assertEquals(responsePayload, debugStore.lastExchange.value!!.responseJson)
+    }
+
     private class CaptureInterceptor(responsePayload: String, private val code: Int = 200) : Interceptor {
         private val responseBody = responsePayload.toResponseBody("application/json".toMediaType())
         var request: Request? = null

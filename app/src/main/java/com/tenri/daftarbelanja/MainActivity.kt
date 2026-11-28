@@ -28,6 +28,8 @@ class MainActivity : ComponentActivity() {
             nluEngine = codingPortalClient,
             aiDebugStore = aiDebugStore,
             themeStore = SharedPreferencesThemeStore(app),
+            receiptRepository = app.receiptRepository,
+            receiptScanEngine = codingPortalClient,
         )
     }
 

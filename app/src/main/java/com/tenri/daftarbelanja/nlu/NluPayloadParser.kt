@@ -67,7 +67,7 @@ fun parseNluPayload(payload: String): ParsedNlu {
     return if (actions.isEmpty()) ParsedNlu.Unknown else ParsedNlu.Actions(actions)
 }
 
-private fun unwrapMarkdownJson(payload: String): String {
+fun unwrapMarkdownJson(payload: String): String {
     val lines = payload.trim().lines()
     return if (lines.size >= 3 && lines.first().trim().startsWith("```") && lines.last().trim() == "```") {
         lines.subList(1, lines.lastIndex).joinToString("\n").trim()
