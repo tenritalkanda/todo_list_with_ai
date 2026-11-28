@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -103,13 +104,66 @@ class ShoppingCommandExecutorTest {
         assertEquals("Daftar belanja: Jeruk 2 kg.", (result as CommandResult.Success).message)
     }
 
-    private fun item(id: Long, name: String, quantity: Double?, unit: String?) = ShoppingItemEntity(
+    @Test
+    fun addItemMatchingBoughtItemRevivesItInsteadOfDuplicating() = runTest {
+        val repository = FakeRepository().apply { seed(item(1, "jeruk", 2.0, "kg", isBought = true)) }
+        val executor = ShoppingCommandExecutor(repository)
+
+        val result = executor.execute(
+            listOf(ShoppingAction.Add(listOf(ItemSpec("jeruk", 1.0, null)))),
+            lastAffectedName = null,
+        )
+
+        assertTrue(result is CommandResult.Success)
+        assertEquals(1, repository.items.value.size)
+        val revived = repository.items.value.single()
+        assertFalse(revived.isBought)
+        assertEquals(1.0, revived.quantity)
+        assertEquals("Jeruk dikembalikan ke belum dibeli.", (result as CommandResult.Success).message)
+    }
+
+    @Test
+    fun updateIsBoughtFalseFindsBoughtItem() = runTest {
+        val repository = FakeRepository().apply { seed(item(1, "jeruk", 2.0, "kg", isBought = true)) }
+        val executor = ShoppingCommandExecutor(repository)
+
+        val result = executor.execute(
+            listOf(ShoppingAction.Update(targetName = "jeruk", isBought = false)),
+            lastAffectedName = null,
+        )
+
+        assertTrue(result is CommandResult.Success)
+        assertFalse(repository.items.value.single().isBought)
+        assertEquals("Jeruk dikembalikan ke belum dibeli.", (result as CommandResult.Success).message)
+    }
+
+    @Test
+    fun updateWithoutTargetUsesLastAffectedBoughtItem() = runTest {
+        val repository = FakeRepository().apply { seed(item(1, "jeruk", 2.0, "kg", isBought = true)) }
+        val executor = ShoppingCommandExecutor(repository)
+
+        val result = executor.execute(
+            listOf(ShoppingAction.Update(targetName = null, isBought = false)),
+            lastAffectedName = "jeruk",
+        )
+
+        assertTrue(result is CommandResult.Success)
+        assertFalse(repository.items.value.single().isBought)
+    }
+
+    private fun item(
+        id: Long,
+        name: String,
+        quantity: Double?,
+        unit: String?,
+        isBought: Boolean = false,
+    ) = ShoppingItemEntity(
         id = id,
         name = name,
         normalizedName = name,
         quantity = quantity,
         unit = unit,
-        isBought = false,
+        isBought = isBought,
         createdAt = id,
         updatedAt = id,
     )

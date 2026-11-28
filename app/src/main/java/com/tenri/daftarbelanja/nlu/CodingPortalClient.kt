@@ -29,6 +29,7 @@ data class NluInference(
 class CodingPortalClient(
     private val apiKeyProvider: () -> String?,
     private val httpClient: OkHttpClient = OkHttpClient(),
+    private val debugStore: AiDebugStore? = null,
 ) : NluEngine {
     override suspend fun parseCommand(
         transcript: String,
@@ -42,6 +43,11 @@ class CodingPortalClient(
             Aksi valid: add, read, update, delete.
             Pahami bahasa informal, angka dalam kata, dan satuan umum seperti kg, gram, liter, ml, butir, rak, bungkus, pack, botol.
             Jika perintah lanjutan tidak menyebut barang, gunakan barang terakhir bila jelas.
+            Barang di "Barang saat ini" yang sudah dibeli ditandai "(sudah dibeli)".
+            Jika user ingin menandai barang sudah dibeli, gunakan update dengan targetName barang itu dan isBought true.
+            Jika user ingin membatalkan status dibeli (mis. "balikin", "belum dibeli ternyata", "batal", "uncheck"), gunakan update dengan targetName barang itu dan isBought false. Jangan pakai add untuk barang yang sudah ada, baik belum maupun sudah dibeli.
+            Jika user menyebut jumlah, baik angka maupun kata (satu, dua, setengah, dst.), isi quantity. Jangan biarkan quantity null untuk permintaan tambah yang menyebut jumlah.
+            Jika transkrip hanya berisi jumlah tanpa nama barang, gunakan update untuk barang terakhir dengan quantity tersebut.
             Jika target ambigu atau maksud tidak pasti, keluarkan type clarification dan jangan buat aksi.
             Pesan clarification harus singkat, natural, dan bahasa Indonesia.
             JSON harus mengikuti schema ini:
@@ -67,10 +73,18 @@ class CodingPortalClient(
             }
         }
 
-        val body = postJson(CHAT_COMPLETIONS_URL, apiKey, payload.toString())
-        val response = parseChatCompletionResponse(body)
-        val output = response.outputText ?: throw IllegalStateException("Coding Portal tidak mengembalikan output")
-        NluInference(parseNluPayload(output), response.totalTokens)
+        val payloadJson = payload.toString()
+        debugStore?.recordRequest(payloadJson)
+        try {
+            val body = postJson(CHAT_COMPLETIONS_URL, apiKey, payloadJson)
+            debugStore?.recordResponse(body)
+            val response = parseChatCompletionResponse(body)
+            val output = response.outputText ?: throw IllegalStateException("Coding Portal tidak mengembalikan output")
+            NluInference(parseNluPayload(output), response.totalTokens)
+        } catch (error: Exception) {
+            debugStore?.recordError(error.message ?: error.javaClass.simpleName)
+            throw error
+        }
     }
 
     private fun postJson(url: String, apiKey: String, payload: String): String {
@@ -82,7 +96,10 @@ class CodingPortalClient(
             .build()
         httpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
-            if (!response.isSuccessful) throw IllegalStateException("Coding Portal error HTTP ${response.code}")
+            if (!response.isSuccessful) {
+                debugStore?.recordResponse(body)
+                throw IllegalStateException("Coding Portal error HTTP ${response.code}")
+            }
             return body
         }
     }

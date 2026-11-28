@@ -87,24 +87,50 @@ class ShoppingCommandExecutor(
 
     private suspend fun addItems(specs: List<ItemSpec>): CommandResult {
         if (specs.isEmpty()) return CommandResult.Clarification("Nama barang belum terdengar jelas.")
-        val existingNames = repository.getItems()
+        val existing = repository.getItems()
+        val pendingNames = existing
             .filterNot { it.isBought }
             .map { it.normalizedName }
             .toMutableSet()
-        var lastName: String? = null
+        var lastAddedName: String? = null
+        var lastAffected: String? = null
+        var addedCount = 0
+        val messages = mutableListOf<String>()
 
         for (spec in specs) {
             val normalized = normalizeItemName(spec.name)
-            if (normalized in existingNames) {
+            if (normalized in pendingNames) {
                 return CommandResult.Clarification("${spec.name} sudah ada di daftar. Mau mengubah jumlahnya?")
             }
-            val created = repository.addItem(spec.name, spec.quantity, spec.unit)
-            existingNames += normalized
-            lastName = created.name
+            val bought = existing.firstOrNull { it.isBought && it.normalizedName == normalized }
+            if (bought != null) {
+                val revived = bought.copy(
+                    name = spec.name,
+                    quantity = spec.quantity ?: bought.quantity,
+                    unit = spec.unit ?: bought.unit,
+                    isBought = false,
+                )
+                if (!repository.updateItem(revived)) {
+                    return CommandResult.Failure("${spec.name} gagal dikembalikan ke daftar.")
+                }
+                messages += "${spec.name.sentenceCase()} dikembalikan ke belum dibeli."
+            } else {
+                val created = repository.addItem(spec.name, spec.quantity, spec.unit)
+                lastAddedName = created.name
+                addedCount++
+            }
+            pendingNames += normalized
+            lastAffected = spec.name
         }
 
-        val message = if (specs.size == 1) "${lastName?.sentenceCase()} ditambahkan." else "${specs.size} barang ditambahkan."
-        return CommandResult.Success(message, lastName)
+        when {
+            addedCount == 1 -> messages.add(0, "${lastAddedName?.sentenceCase()} ditambahkan.")
+            addedCount > 1 -> messages.add(0, "$addedCount barang ditambahkan.")
+        }
+        return CommandResult.Success(
+            message = messages.joinToString(" "),
+            lastAffectedName = lastAffected,
+        )
     }
 
     private suspend fun updateItem(
@@ -114,7 +140,7 @@ class ShoppingCommandExecutor(
         if (action.newName == null && action.quantity == null && action.unit == null && action.isBought == null) {
             return CommandResult.Clarification("Perubahan apa yang mau dilakukan?")
         }
-        val item = resolveItem(action.targetName, lastAffectedName)
+        val item = resolveItem(action.targetName, lastAffectedName, preferBought = action.isBought == false)
             ?: return targetNotFoundOrUnclear(action.targetName, lastAffectedName, "diubah")
 
         val updated = item.copy(
@@ -126,7 +152,12 @@ class ShoppingCommandExecutor(
         return runCatching { repository.updateItem(updated) }.fold(
             onSuccess = { updatedSuccessfully ->
                 if (updatedSuccessfully) {
-                    CommandResult.Success("${item.name.sentenceCase()} diubah.", updated.name)
+                    val message = when (action.isBought) {
+                        false -> "${item.name.sentenceCase()} dikembalikan ke belum dibeli."
+                        true -> "${item.name.sentenceCase()} ditandai sudah dibeli."
+                        null -> "${item.name.sentenceCase()} diubah."
+                    }
+                    CommandResult.Success(message, updated.name)
                 } else {
                     CommandResult.Failure("${item.name} tidak ditemukan di daftar.")
                 }
@@ -163,16 +194,27 @@ class ShoppingCommandExecutor(
     private suspend fun resolveItem(
         targetName: String?,
         lastAffectedName: String?,
+        preferBought: Boolean = false,
     ): ShoppingItemEntity? {
         val effectiveTarget = targetName?.takeIf { it.isNotBlank() } ?: lastAffectedName ?: return null
         val normalizedTarget = normalizeItemName(effectiveTarget)
-        val candidates = repository.getItems().filterNot { it.isBought }
-        val exact = candidates.filter { it.normalizedName == normalizedTarget }
-        if (exact.size == 1) return exact.single()
-        val partial = candidates.filter {
-            it.normalizedName.contains(normalizedTarget) || normalizedTarget.contains(it.normalizedName)
+        val allItems = repository.getItems()
+        val pools = if (preferBought) {
+            listOf(allItems.filter { it.isBought }, allItems.filterNot { it.isBought })
+        } else {
+            listOf(allItems.filterNot { it.isBought }, allItems.filter { it.isBought })
         }
-        return partial.singleOrNull()
+        for (pool in pools) {
+            val exact = pool.filter { it.normalizedName == normalizedTarget }
+            if (exact.size == 1) return exact.single()
+            if (exact.size > 1) return null
+            val partial = pool.filter {
+                it.normalizedName.contains(normalizedTarget) || normalizedTarget.contains(it.normalizedName)
+            }
+            if (partial.size == 1) return partial.single()
+            if (partial.size > 1) return null
+        }
+        return null
     }
 
     private suspend fun targetNotFoundOrUnclear(
@@ -185,10 +227,11 @@ class ShoppingCommandExecutor(
             return CommandResult.Clarification("Barang mana yang mau $operation?")
         }
         val normalizedTarget = normalizeItemName(effectiveTarget)
-        val candidates = repository.getItems().filterNot { it.isBought }
-        val matches = candidates.filter {
-            it.normalizedName.contains(normalizedTarget) || normalizedTarget.contains(it.normalizedName)
-        }
+        val matches = repository.getItems()
+            .filter {
+                it.normalizedName.contains(normalizedTarget) || normalizedTarget.contains(it.normalizedName)
+            }
+            .sortedBy { it.isBought }
         return if (matches.size > 1) {
             CommandResult.Clarification("Ada beberapa barang mirip: ${matches.joinToString(", ") { it.name }}. Yang mana yang dimaksud?")
         } else {

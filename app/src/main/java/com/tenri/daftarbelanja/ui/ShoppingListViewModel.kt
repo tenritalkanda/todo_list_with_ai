@@ -7,6 +7,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
 import com.tenri.daftarbelanja.data.ShoppingListRepository
+import com.tenri.daftarbelanja.nlu.AiDebugExchange
+import com.tenri.daftarbelanja.nlu.AiDebugStore
 import com.tenri.daftarbelanja.nlu.CommandResult
 import com.tenri.daftarbelanja.nlu.NluEngine
 import com.tenri.daftarbelanja.nlu.ParsedNlu
@@ -43,12 +45,21 @@ class ShoppingListViewModel(
     private val repository: ShoppingListRepository,
     private val apiKeyStore: ApiKeyStore,
     private val nluEngine: NluEngine? = null,
+    private val aiDebugStore: AiDebugStore = AiDebugStore(),
+    private val themeStore: ThemeStore? = null,
 ) : ViewModel() {
     private val commandExecutor = ShoppingCommandExecutor(repository)
     private var lastAffectedName: String? = null
 
     val uiState: StateFlow<ShoppingListUiState> = repository.observeItems()
-        .map { ShoppingListUiState(items = it, isLoading = false) }
+        .map { items ->
+            ShoppingListUiState(
+                items = items.sortedWith(
+                    compareBy<ShoppingItemEntity> { it.isBought }.thenBy { it.normalizedName },
+                ),
+                isLoading = false,
+            )
+        }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
@@ -67,6 +78,11 @@ class ShoppingListViewModel(
     private val _commandState = MutableStateFlow(CommandUiState())
     val commandState: StateFlow<CommandUiState> = _commandState.asStateFlow()
 
+    private val _themeMode = MutableStateFlow(themeStore?.read() ?: ThemeMode.SYSTEM)
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    val aiDebugExchange: StateFlow<AiDebugExchange?> = aiDebugStore.lastExchange
+
     init {
         val storedKey = apiKeyStore.readKey()
         _apiKeyConfigured.value = storedKey != null
@@ -81,6 +97,11 @@ class ShoppingListViewModel(
 
     fun dismissCommandMessage() {
         _commandState.update { it.copy(message = null) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        _themeMode.value = mode
+        themeStore?.write(mode)
     }
 
     fun processTextCommand(
@@ -106,7 +127,9 @@ class ShoppingListViewModel(
         viewModelScope.launch {
             val startedAt = System.nanoTime()
             val result = runCatching {
-                val itemNames = repository.getItems().filterNot { item -> item.isBought }.map { item -> item.name }
+                val itemNames = repository.getItems().map { item ->
+                    if (item.isBought) "${item.name} (sudah dibeli)" else item.name
+                }
                 val inference = engine.parseCommand(transcript, itemNames, lastAffectedName)
                 when (val parsed = inference.parsed) {
                     is ParsedNlu.Actions -> commandExecutor.execute(parsed.actions, lastAffectedName) to inference.totalTokens
@@ -190,8 +213,10 @@ class ShoppingListViewModel(
             repository: ShoppingListRepository,
             apiKeyStore: ApiKeyStore,
             nluEngine: NluEngine? = null,
+            aiDebugStore: AiDebugStore = AiDebugStore(),
+            themeStore: ThemeStore? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ShoppingListViewModel(repository, apiKeyStore, nluEngine) }
+            initializer { ShoppingListViewModel(repository, apiKeyStore, nluEngine, aiDebugStore, themeStore) }
         }
     }
 }

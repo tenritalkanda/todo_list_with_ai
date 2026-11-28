@@ -108,6 +108,52 @@ class ShoppingListCommandViewModelTest {
         assertTrue(viewModel.commandState.value.isClarification)
     }
 
+    @Test
+    fun commandSendsAllItemsToNluIncludingBoughtOnes() = runTest(dispatcher) {
+        val repository = FakeRepository().apply {
+            seed(
+                item(id = 1, name = "jeruk", isBought = false),
+                item(id = 2, name = "susu", isBought = true),
+            )
+        }
+        val engine = RecordingNluEngine(ParsedNlu.Actions(listOf(ShoppingAction.Read)))
+        val viewModel = ShoppingListViewModel(
+            repository = repository,
+            apiKeyStore = FakeKeyStore(),
+            nluEngine = engine,
+        )
+
+        viewModel.processTextCommand("susu balikin lagi, belum dibeli ternyata")
+        advanceUntilIdle()
+
+        assertEquals(listOf("jeruk", "susu (sudah dibeli)"), engine.lastItemNames)
+    }
+
+    private class RecordingNluEngine(private val result: ParsedNlu) : NluEngine {
+        var lastItemNames: List<String>? = null
+            private set
+
+        override suspend fun parseCommand(
+            transcript: String,
+            itemNames: List<String>,
+            lastAffectedName: String?,
+        ): NluInference {
+            lastItemNames = itemNames
+            return NluInference(result, 10)
+        }
+    }
+
+    private fun item(id: Long, name: String, isBought: Boolean = false) = ShoppingItemEntity(
+        id = id,
+        name = name,
+        normalizedName = name,
+        quantity = null,
+        unit = null,
+        isBought = isBought,
+        createdAt = id,
+        updatedAt = id,
+    )
+
     private class FakeNluEngine(private val result: ParsedNlu) : NluEngine {
         override suspend fun parseCommand(
             transcript: String,
@@ -125,6 +171,10 @@ class ShoppingListCommandViewModelTest {
     private class FakeRepository : ShoppingListRepository {
         val items = MutableStateFlow<List<ShoppingItemEntity>>(emptyList())
         private var nextId = 1L
+
+        fun seed(vararg seededItems: ShoppingItemEntity) {
+            items.value = seededItems.toList()
+        }
 
         override fun observeItems(): Flow<List<ShoppingItemEntity>> = items
         override suspend fun getItems(): List<ShoppingItemEntity> = items.value

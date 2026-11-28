@@ -3,4 +3,14 @@ plugins {
     alias(libs.plugins.compose.compiler) apply false
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ksp) apply false
+    alias(libs.plugins.sonarqube)
+}
+
+// key + org harus sama persis dengan project yang dibuat saat onboarding SonarQube Cloud
+sonar {
+    properties {
+        property("sonar.projectKey", "todo_list_with_ai")
+        property("sonar.organization", "tenritalkanda")
+        property("sonar.host.url", "https://sonarcloud.io")
+    }
 }

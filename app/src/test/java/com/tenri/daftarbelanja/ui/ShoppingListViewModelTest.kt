@@ -2,6 +2,7 @@ package com.tenri.daftarbelanja.ui
 
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
 import com.tenri.daftarbelanja.data.ShoppingListRepository
+import com.tenri.daftarbelanja.nlu.AiDebugStore
 import com.tenri.daftarbelanja.security.ApiKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,6 +13,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,9 +97,89 @@ class ShoppingListViewModelTest {
         assertNull(viewModel.apiKeyHint.value)
     }
 
+    @Test
+    fun exposesLatestAiDebugExchange() {
+        val debugStore = AiDebugStore()
+        debugStore.recordRequest("""{"model":"deepseek-v4.1-flash"}""")
+        val viewModel = ShoppingListViewModel(
+            FakeShoppingListRepository(),
+            FakeApiKeyStore(),
+            aiDebugStore = debugStore,
+        )
+
+        assertEquals("""{"model":"deepseek-v4.1-flash"}""", viewModel.aiDebugExchange.value?.requestJson)
+    }
+
+    @Test
+    fun uiStateSortsItemsAlphabeticallyWithinEachSection() = runTest(dispatcher) {
+        val repository = FakeShoppingListRepository().apply {
+            seed(
+                item(1, "mie goreng", isBought = false),
+                item(2, "teh botol", isBought = true),
+                item(3, "jeruk", isBought = false),
+                item(4, "permen Haw Flex", isBought = false),
+                item(5, "apel", isBought = true),
+            )
+        }
+        val viewModel = ShoppingListViewModel(repository, FakeApiKeyStore())
+
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("jeruk", "mie goreng", "permen Haw Flex", "apel", "teh botol"),
+            viewModel.uiState.value.items.map { it.name },
+        )
+    }
+
+    @Test
+    fun themeModeStartsFromStoreAndPersistsChanges() {
+        val themeStore = FakeThemeStore(ThemeMode.LIGHT)
+        val viewModel = ShoppingListViewModel(
+            FakeShoppingListRepository(),
+            FakeApiKeyStore(),
+            themeStore = themeStore,
+        )
+
+        assertEquals(ThemeMode.LIGHT, viewModel.themeMode.value)
+
+        viewModel.setThemeMode(ThemeMode.DARK)
+
+        assertEquals(ThemeMode.DARK, viewModel.themeMode.value)
+        assertEquals(ThemeMode.DARK, themeStore.saved)
+    }
+
+    private class FakeThemeStore(initial: ThemeMode = ThemeMode.SYSTEM) : ThemeStore {
+        var saved: ThemeMode? = null
+            private set
+        private var current = initial
+
+        override fun read(): ThemeMode = current
+
+        override fun write(mode: ThemeMode) {
+            current = mode
+            saved = mode
+        }
+    }
+
+    private fun item(id: Long, name: String, isBought: Boolean) = ShoppingItemEntity(
+        id = id,
+        name = name,
+        normalizedName = name.lowercase(),
+        quantity = null,
+        unit = null,
+        isBought = isBought,
+        createdAt = id,
+        updatedAt = id,
+    )
+
     private class FakeShoppingListRepository : ShoppingListRepository {
         private val items = MutableStateFlow<List<ShoppingItemEntity>>(emptyList())
         val updatedItems = mutableListOf<ShoppingItemEntity>()
+
+        fun seed(vararg seededItems: ShoppingItemEntity) {
+            items.value = seededItems.toList()
+        }
 
         override fun observeItems(): Flow<List<ShoppingItemEntity>> = items
 

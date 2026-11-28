@@ -13,6 +13,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,17 +37,18 @@ class CodingPortalClientTest {
               "clarification":null
             }
         """.trimIndent()
-        val interceptor = CaptureInterceptor(
-            """
+        val responsePayload = """
             {
               "choices":[{"message":{"role":"assistant","content":${kotlinx.serialization.json.Json.encodeToString(nluPayload)}}}],
               "usage":{"total_tokens":42}
             }
-            """.trimIndent(),
-        )
+        """.trimIndent()
+        val interceptor = CaptureInterceptor(responsePayload)
+        val debugStore = AiDebugStore()
         val client = CodingPortalClient(
             apiKeyProvider = { "ppe-sk-test-key" },
             httpClient = OkHttpClient.Builder().addInterceptor(interceptor).build(),
+            debugStore = debugStore,
         )
 
         val result = client.parseCommand("tambah jeruk 2 kg", emptyList(), null)
@@ -64,9 +66,57 @@ class CodingPortalClientTest {
         assertTrue(messages[1].jsonObject.getValue("content").jsonPrimitive.content.contains("tambah jeruk 2 kg"))
         assertEquals(42, result.totalTokens)
         assertTrue(result.parsed is ParsedNlu.Actions)
+
+        val exchange = debugStore.lastExchange.value!!
+        assertEquals(interceptor.body, exchange.requestJson)
+        assertEquals(responsePayload, exchange.responseJson)
+        assertFalse(exchange.requestJson.contains("ppe-sk-test-key"))
     }
 
-    private class CaptureInterceptor(responsePayload: String) : Interceptor {
+    @Test
+    fun debugStorePreservesResponseWhenOutputCannotBeParsed() = runTest {
+        val responsePayload = """
+            {
+              "choices":[{"message":{"role":"assistant","content":"bukan json"}}],
+              "usage":{"total_tokens":7}
+            }
+        """.trimIndent()
+        val interceptor = CaptureInterceptor(responsePayload)
+        val debugStore = AiDebugStore()
+        val client = CodingPortalClient(
+            apiKeyProvider = { "ppe-sk-test-key" },
+            httpClient = OkHttpClient.Builder().addInterceptor(interceptor).build(),
+            debugStore = debugStore,
+        )
+
+        val result = runCatching { client.parseCommand("tambah jeruk", emptyList(), null) }
+
+        assertTrue(result.isFailure)
+        val exchange = debugStore.lastExchange.value!!
+        assertEquals(responsePayload, exchange.responseJson)
+        assertTrue(exchange.errorMessage!!.isNotBlank())
+    }
+
+    @Test
+    fun debugStorePreservesErrorResponseBody() = runTest {
+        val responsePayload = """{"error":{"message":"model tidak tersedia"}}"""
+        val interceptor = CaptureInterceptor(responsePayload, code = 400)
+        val debugStore = AiDebugStore()
+        val client = CodingPortalClient(
+            apiKeyProvider = { "ppe-sk-test-key" },
+            httpClient = OkHttpClient.Builder().addInterceptor(interceptor).build(),
+            debugStore = debugStore,
+        )
+
+        val result = runCatching { client.parseCommand("tambah jeruk", emptyList(), null) }
+
+        assertTrue(result.isFailure)
+        val exchange = debugStore.lastExchange.value!!
+        assertEquals(responsePayload, exchange.responseJson)
+        assertEquals("Coding Portal error HTTP 400", exchange.errorMessage)
+    }
+
+    private class CaptureInterceptor(responsePayload: String, private val code: Int = 200) : Interceptor {
         private val responseBody = responsePayload.toResponseBody("application/json".toMediaType())
         var request: Request? = null
             private set
@@ -84,8 +134,8 @@ class CodingPortalClientTest {
             return Response.Builder()
                 .request(originalRequest)
                 .protocol(Protocol.HTTP_1_1)
-                .code(200)
-                .message("OK")
+                .code(code)
+                .message(if (code == 200) "OK" else "ERROR")
                 .body(responseBody)
                 .build()
         }

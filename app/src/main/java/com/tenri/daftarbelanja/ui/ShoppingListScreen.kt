@@ -40,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -52,6 +53,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -78,6 +81,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
+import com.tenri.daftarbelanja.nlu.AiDebugExchange
 import kotlin.math.roundToInt
 
 @Composable
@@ -95,6 +100,8 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
     val apiKeyHint by viewModel.apiKeyHint.collectAsStateWithLifecycle()
     val apiKeyError by viewModel.apiKeyError.collectAsStateWithLifecycle()
     val commandState by viewModel.commandState.collectAsStateWithLifecycle()
+    val aiDebugExchange by viewModel.aiDebugExchange.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var isVoiceCapturing by remember { mutableStateOf(false) }
     val commandFieldState = rememberTextFieldState()
@@ -111,6 +118,8 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
         ScreenHeader(
             totalItems = state.items.size,
             boughtItems = boughtItems.size,
+            themeMode = themeMode,
+            onThemeModeSelected = viewModel::setThemeMode,
             onOpenSettings = { showSettings = true },
             modifier = Modifier.statusBarsPadding(),
         )
@@ -163,6 +172,7 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
             apiKeyHint = apiKeyHint,
             apiKeyError = apiKeyError,
             apiKeyConfigured = apiKeyConfigured,
+            aiDebugExchange = aiDebugExchange,
             onSave = viewModel::saveApiKey,
             onClear = viewModel::clearApiKey,
             onDismiss = { showSettings = false },
@@ -174,6 +184,8 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
 private fun ScreenHeader(
     totalItems: Int,
     boughtItems: Int,
+    themeMode: ThemeMode,
+    onThemeModeSelected: (ThemeMode) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -196,6 +208,8 @@ private fun ScreenHeader(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
             }
+            ThemeModeButton(themeMode = themeMode, onThemeModeSelected = onThemeModeSelected)
+            Spacer(Modifier.width(8.dp))
             FilledTonalIconButton(
                 onClick = onOpenSettings,
                 modifier = Modifier.size(48.dp),
@@ -217,6 +231,60 @@ private fun ScreenHeader(
             ProgressCard(bought = boughtItems, total = totalItems)
         }
     }
+}
+
+@Composable
+private fun ThemeModeButton(
+    themeMode: ThemeMode,
+    onThemeModeSelected: (ThemeMode) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        FilledTonalIconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.size(48.dp),
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        ) {
+            Icon(
+                imageVector = when (themeMode) {
+                    ThemeMode.SYSTEM -> AppIcons.ThemeAuto
+                    ThemeMode.LIGHT -> AppIcons.ThemeLight
+                    ThemeMode.DARK -> AppIcons.ThemeDark
+                },
+                contentDescription = "Pilih tema",
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            ThemeMode.entries.forEach { mode ->
+                DropdownMenuItem(
+                    text = { Text(mode.label()) },
+                    trailingIcon = {
+                        if (mode == themeMode) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    },
+                    onClick = {
+                        onThemeModeSelected(mode)
+                        expanded = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun ThemeMode.label(): String = when (this) {
+    ThemeMode.SYSTEM -> "Ikut sistem"
+    ThemeMode.LIGHT -> "Terang"
+    ThemeMode.DARK -> "Gelap"
 }
 
 @Composable
@@ -768,6 +836,7 @@ private fun SettingsDialog(
     apiKeyHint: String?,
     apiKeyError: String?,
     apiKeyConfigured: Boolean,
+    aiDebugExchange: AiDebugExchange?,
     onSave: (String) -> Boolean,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
@@ -845,6 +914,41 @@ private fun SettingsDialog(
                         }
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "DEBUG AI TERAKHIR",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Hanya body JSON yang ditampilkan. Authorization header dan API key tidak ikut dicatat.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (aiDebugExchange == null) {
+                        Text(
+                            text = "Belum ada request AI di session ini.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        DebugJsonBlock(title = "REQUEST JSON", rawText = aiDebugExchange.requestJson)
+                        DebugJsonBlock(
+                            title = "RESPONSE JSON",
+                            rawText = aiDebugExchange.responseJson ?: "Belum ada response.",
+                        )
+                        aiDebugExchange.errorMessage?.let { error ->
+                            Text(
+                                text = "Error: $error",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -863,4 +967,31 @@ private fun SettingsDialog(
             }
         },
     )
+}
+
+@Composable
+private fun DebugJsonBlock(title: String, rawText: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+        ) {
+            SelectionContainer {
+                Text(
+                    text = formatJsonForDisplay(rawText),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }
