@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "maestro": {
+      "args": [
+        "mcp"
+      ],
+      "command": "maestro",
+      "env": {
+        "JAVA_HOME": "/opt/homebrew/opt/openjdk"
+      }
+    }
+  }
+}
