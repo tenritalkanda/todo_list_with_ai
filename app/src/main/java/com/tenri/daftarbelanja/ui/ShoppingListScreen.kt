@@ -1,37 +1,69 @@
 package com.tenri.daftarbelanja.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecureTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,16 +72,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
+import java.io.File
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -58,109 +97,236 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
     val apiKeyError by viewModel.apiKeyError.collectAsStateWithLifecycle()
     val commandState by viewModel.commandState.collectAsStateWithLifecycle()
     val sttBenchmark by viewModel.sttBenchmark.collectAsStateWithLifecycle()
-    var showApiKeyDialog by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var sttEngine by rememberSaveable { mutableStateOf(SttEngineChoice.ANDROID) }
+    var isVoiceCapturing by remember { mutableStateOf(false) }
+    val commandFieldState = rememberTextFieldState()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Daftar Belanja", fontWeight = FontWeight.Bold) },
-                actions = {
-                    IconButton(onClick = { showApiKeyDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = "Pengaturan OpenAI API key",
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground,
-                ),
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
-        ) {
-            if (!apiKeyConfigured) {
-                ApiKeyMissingBanner(onClick = { showApiKeyDialog = true })
-            }
-            Box(modifier = Modifier.weight(1f)) {
-                when {
-                    state.isLoading -> Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
+    val pendingItems = remember(state.items) { state.items.filterNot { it.isBought } }
+    val boughtItems = remember(state.items) { state.items.filter { it.isBought } }
+    val inputEnabled = apiKeyConfigured && !commandState.isProcessing && !isVoiceCapturing
 
-                    state.items.isEmpty() -> EmptyShoppingList()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        ScreenHeader(
+            totalItems = state.items.size,
+            boughtItems = boughtItems.size,
+            onOpenSettings = { showSettings = true },
+            modifier = Modifier.statusBarsPadding(),
+        )
 
-                    else -> ShoppingItems(
-                        items = state.items,
-                        onBoughtChanged = viewModel::setBought,
-                    )
-                }
-            }
-            CommandFeedback(commandState)
-            SttEngineSelector(selected = sttEngine, onSelected = { sttEngine = it })
-            SttBenchmarkSummary(sttBenchmark)
-            CommandInputBar(
-                enabled = apiKeyConfigured && !commandState.isProcessing,
-                onSubmit = viewModel::processTextCommand,
-                voiceInput = {
-                    VoiceInputButton(
-                        engine = sttEngine,
-                        enabled = apiKeyConfigured,
-                        transcribeCloud = viewModel::transcribeAudio,
-                        onTranscript = { transcript, sttLatencyMs, engineLabel ->
-                            viewModel.processTextCommand(transcript, sttLatencyMs, engineLabel)
-                        },
-                    )
-                },
-            )
+        if (!apiKeyConfigured) {
+            ApiKeyCard(onClick = { showSettings = true })
         }
+
+        Box(modifier = Modifier.weight(1f)) {
+            when {
+                state.isLoading -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+
+                state.items.isEmpty() -> EmptyShoppingList(
+                    suggestionsEnabled = apiKeyConfigured,
+                    onSuggestionSelected = { suggestion ->
+                        commandFieldState.edit { replace(0, length, suggestion) }
+                    },
+                )
+
+                else -> ShoppingItems(
+                    pendingItems = pendingItems,
+                    boughtItems = boughtItems,
+                    onBoughtChanged = viewModel::setBought,
+                )
+            }
+        }
+
+        CommandDock(
+            commandState = commandState,
+            apiKeyConfigured = apiKeyConfigured,
+            isVoiceCapturing = isVoiceCapturing,
+            enabled = inputEnabled,
+            fieldState = commandFieldState,
+            engine = sttEngine,
+            onSubmit = { viewModel.processTextCommand(it) },
+            onDismissFeedback = viewModel::dismissCommandMessage,
+            onVoiceCaptureChanged = { isVoiceCapturing = it },
+            transcribeCloud = viewModel::transcribeAudio,
+            onTranscript = { transcript, sttLatencyMs, engineLabel ->
+                viewModel.processTextCommand(transcript, sttLatencyMs, engineLabel)
+            },
+        )
     }
 
-    if (showApiKeyDialog) {
-        ApiKeyDialog(
+    if (showSettings) {
+        SettingsDialog(
             apiKeyHint = apiKeyHint,
             apiKeyError = apiKeyError,
             apiKeyConfigured = apiKeyConfigured,
+            sttEngine = sttEngine,
+            sttBenchmark = sttBenchmark,
+            commandState = commandState,
             onSave = viewModel::saveApiKey,
             onClear = viewModel::clearApiKey,
-            onDismiss = { showApiKeyDialog = false },
+            onEngineSelected = { sttEngine = it },
+            onDismiss = { showSettings = false },
         )
     }
 }
 
 @Composable
-private fun ApiKeyMissingBanner(onClick: () -> Unit) {
+private fun ScreenHeader(
+    totalItems: Int,
+    boughtItems: Int,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "RENCANA BELANJA",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Daftar Belanja",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+            FilledTonalIconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.size(48.dp),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "Pengaturan",
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+
+        if (totalItems > 0) {
+            Spacer(Modifier.height(18.dp))
+            ProgressCard(bought = boughtItems, total = totalItems)
+        }
+    }
+}
+
+@Composable
+private fun ProgressCard(bought: Int, total: Int) {
+    val progress by animateFloatAsState(
+        targetValue = if (total == 0) 0f else bought.toFloat() / total,
+        animationSpec = tween(durationMillis = 500),
+        label = "shopping-progress",
+    )
+    val percent = if (total == 0) 0 else ((bought * 100f) / total).roundToInt()
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.tertiary,
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (bought == total) "Semua sudah dibeli" else "Sudah dibeli",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "$bought dari $total item",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Text(
+                    text = "$percent%",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f))
+                    .semantics { progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f) },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApiKeyCard(onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "OpenAI API key belum diatur",
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            TextButton(
-                onClick = onClick,
-                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
             ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "API key belum diatur",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Atur key OpenAI agar perintah suara bisa diproses.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                )
+            }
+            TextButton(onClick = onClick) {
                 Text("Atur")
             }
         }
@@ -168,189 +334,90 @@ private fun ApiKeyMissingBanner(onClick: () -> Unit) {
 }
 
 @Composable
-private fun ApiKeyDialog(
-    apiKeyHint: String?,
-    apiKeyError: String?,
-    apiKeyConfigured: Boolean,
-    onSave: (String) -> Boolean,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit,
+private fun EmptyShoppingList(
+    suggestionsEnabled: Boolean,
+    onSuggestionSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val apiKeyState = rememberTextFieldState()
-
-    fun saveAndClose() {
-        if (onSave(apiKeyState.text.toString())) {
-            onDismiss()
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("OpenAI API Key") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (apiKeyHint != null) {
-                    Text(
-                        text = "Tersimpan: $apiKeyHint",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Text(
-                    text = "Key disimpan terenkripsi di perangkat dan hanya dipakai untuk request OpenAI dari HP ini.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                SecureTextField(
-                    state = apiKeyState,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(if (apiKeyConfigured) "Key baru" else "API key") },
-                    placeholder = { Text("sk-...") },
-                )
-                apiKeyError?.let { error ->
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = ::saveAndClose) {
-                Text("Simpan")
-            }
-        },
-        dismissButton = {
-            Row {
-                if (apiKeyConfigured) {
-                    TextButton(
-                        onClick = {
-                            onClear()
-                            onDismiss()
-                        },
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) {
-                        Text("Hapus")
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("Batal")
-                }
-            }
-        },
-    )
-}
-
-@Composable
-private fun CommandFeedback(state: CommandUiState) {
-    val message = state.message ?: return
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = if (state.isClarification) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.primaryContainer
-        },
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = AppIcons.Basket,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(40.dp),
             )
-            if (state.latencyMs != null) {
-                val tokenText = state.totalTokens?.let { " • $it token" }.orEmpty()
-                val sttText = state.sttLatencyMs?.let { " • STT ${state.sttEngine}: $it ms" }.orEmpty()
-                Text(
-                    text = "${state.latencyMs} ms$tokenText$sttText",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "Daftar masih kosong",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (suggestionsEnabled) {
+                "Ketuk mikrofon dan sebutkan barang yang perlu dibeli."
+            } else {
+                "Atur API key di atas untuk mulai menggunakan perintah suara."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (suggestionsEnabled) {
+            Spacer(Modifier.height(24.dp))
+            ExampleCommandChip(
+                text = "Tambah jeruk 2 kg",
+                onClick = { onSuggestionSelected("Tambah jeruk 2 kg") },
+            )
+            Spacer(Modifier.height(8.dp))
+            ExampleCommandChip(
+                text = "Hapus susu dari daftar",
+                onClick = { onSuggestionSelected("Hapus susu dari daftar") },
+            )
         }
     }
 }
 
 @Composable
-private fun SttBenchmarkSummary(benchmark: SttBenchmarkUiState) {
-    val android = benchmark.androidMs?.let { "Android $it ms" } ?: "Android belum diuji"
-    val openAi = benchmark.openAiMs?.let { "OpenAI $it ms" } ?: "OpenAI belum diuji"
-    val winner = if (benchmark.androidMs != null && benchmark.openAiMs != null) {
-        if (benchmark.androidMs <= benchmark.openAiMs) " • Android lebih cepat" else " • OpenAI lebih cepat"
-    } else {
-        ""
-    }
-    Text(
-        text = "Benchmark STT: $android • $openAi$winner",
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
-private fun CommandInputBar(
-    enabled: Boolean,
-    onSubmit: (String) -> Unit,
-    voiceInput: @Composable () -> Unit,
-) {
-    val commandState = rememberTextFieldState()
-
-    fun submit() {
-        val command = commandState.text.toString().trim()
-        if (command.isEmpty()) return
-        onSubmit(command)
-        commandState.edit { replace(0, length, "") }
-    }
-
+private fun ExampleCommandChip(text: String, onClick: () -> Unit) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shadowElevation = 8.dp,
+        onClick = onClick,
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TextField(
-                state = commandState,
-                modifier = Modifier.weight(1f),
-                enabled = enabled,
-                placeholder = { Text("Ketik perintah, mis. tambah jeruk 2 kg") },
-            )
-            Button(onClick = ::submit, enabled = enabled) {
-                Text("Kirim")
-            }
-            voiceInput()
-        }
-    }
-}
-
-@Composable
-private fun EmptyShoppingList(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "Daftar masih kosong",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+            Icon(
+                imageVector = AppIcons.Mic,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
             )
             Text(
-                text = "Barang yang kamu tambahkan akan muncul di sini.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
@@ -358,18 +425,64 @@ private fun EmptyShoppingList(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ShoppingItems(
-    items: List<ShoppingItemEntity>,
+    pendingItems: List<ShoppingItemEntity>,
+    boughtItems: List<ShoppingItemEntity>,
     onBoughtChanged: (ShoppingItemEntity, Boolean) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(items = items, key = { it.id }) { item ->
-            ShoppingItemRow(
-                item = item,
-                onBoughtChanged = { isBought -> onBoughtChanged(item, isBought) },
+        if (pendingItems.isNotEmpty()) {
+            item(key = "pending-header") {
+                SectionHeader(title = "Belum dibeli", count = pendingItems.size)
+            }
+            items(items = pendingItems, key = { it.id }) { item ->
+                ShoppingItemRow(
+                    item = item,
+                    onBoughtChanged = { isBought -> onBoughtChanged(item, isBought) },
+                )
+            }
+        }
+        if (boughtItems.isNotEmpty()) {
+            item(key = "bought-header") {
+                SectionHeader(title = "Sudah dibeli", count = boughtItems.size)
+            }
+            items(items = boughtItems, key = { it.id }) { item ->
+                ShoppingItemRow(
+                    item = item,
+                    onBoughtChanged = { isBought -> onBoughtChanged(item, isBought) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 2.dp, top = 14.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 7.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -380,44 +493,455 @@ private fun ShoppingItemRow(
     item: ShoppingItemEntity,
     onBoughtChanged: (Boolean) -> Unit,
 ) {
+    val quantityText = formatItemQuantity(item.quantity, item.unit)
+    val checked = item.isBought
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.large,
+        color = if (checked) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .sizeIn(minHeight = 64.dp)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .heightIn(min = 64.dp)
+                .toggleable(
+                    value = checked,
+                    role = Role.Checkbox,
+                    onValueChange = onBoughtChanged,
+                )
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(
-                checked = item.isBought,
-                onCheckedChange = onBoughtChanged,
-                modifier = Modifier.semantics {
-                    contentDescription = if (item.isBought) {
-                        "Tandai ${item.name} belum dibeli"
-                    } else {
-                        "Tandai ${item.name} sudah dibeli"
-                    }
+            CheckIndicator(checked = checked)
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = item.name,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (checked) FontWeight.Normal else FontWeight.SemiBold,
+                color = if (checked) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
                 },
+                textDecoration = if (checked) TextDecoration.LineThrough else null,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Column(modifier = Modifier.padding(start = 8.dp)) {
+            if (quantityText != null) {
+                Spacer(Modifier.width(12.dp))
+                QuantityPill(text = quantityText, muted = checked)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CheckIndicator(checked: Boolean) {
+    val fillAlpha by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "check-fill",
+    )
+    val borderColor = if (checked) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+
+    Box(
+        modifier = Modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = fillAlpha))
+            .border(BorderStroke(1.5.dp, borderColor), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Check,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = fillAlpha),
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun QuantityPill(text: String, muted: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = if (muted) {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun CommandDock(
+    commandState: CommandUiState,
+    apiKeyConfigured: Boolean,
+    isVoiceCapturing: Boolean,
+    enabled: Boolean,
+    fieldState: TextFieldState,
+    engine: SttEngineChoice,
+    onSubmit: (String) -> Unit,
+    onDismissFeedback: () -> Unit,
+    onVoiceCaptureChanged: (Boolean) -> Unit,
+    transcribeCloud: suspend (File) -> String,
+    onTranscript: (String, Long, String) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+            ) {
+                AnimatedVisibility(
+                    visible = commandState.message != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    commandState.message?.let { message ->
+                        CommandFeedback(
+                            message = message,
+                            isClarification = commandState.isClarification,
+                            onDismiss = onDismissFeedback,
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CommandField(
+                        fieldState = fieldState,
+                        enabled = enabled,
+                        onSubmit = onSubmit,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    VoiceInputButton(
+                        engine = engine,
+                        enabled = enabled,
+                        isProcessing = commandState.isProcessing,
+                        transcribeCloud = transcribeCloud,
+                        onTranscript = onTranscript,
+                        onCaptureStateChanged = onVoiceCaptureChanged,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    textDecoration = if (item.isBought) TextDecoration.LineThrough else null,
+                    text = when {
+                        isVoiceCapturing -> "Merekam… ketuk tombol untuk berhenti"
+                        commandState.isProcessing -> "Memproses perintah…"
+                        !apiKeyConfigured -> "Atur API key untuk mulai menggunakan perintah suara"
+                        else -> "Ketuk mikrofon untuk bicara"
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
-                formatItemQuantity(item.quantity, item.unit)?.let { quantityText ->
-                    Text(
-                        text = quantityText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommandField(
+    fieldState: TextFieldState,
+    enabled: Boolean,
+    onSubmit: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    fun submit() {
+        val command = fieldState.text.toString().trim()
+        if (command.isEmpty()) return
+        onSubmit(command)
+        fieldState.edit { replace(0, length, "") }
+    }
+
+    TextField(
+        state = fieldState,
+        modifier = modifier,
+        enabled = enabled,
+        placeholder = {
+            Text(
+                text = "Ketik perintah…",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        textStyle = MaterialTheme.typography.bodyLarge,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        shape = RoundedCornerShape(18.dp),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+        onKeyboardAction = { submit() },
+        trailingIcon = {
+            if (fieldState.text.isNotBlank() && enabled) {
+                IconButton(onClick = ::submit) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Kirim perintah",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
+        },
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+            cursorColor = MaterialTheme.colorScheme.primary,
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+    )
+}
+
+@Composable
+private fun CommandFeedback(
+    message: String,
+    isClarification: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val containerColor = if (isClarification) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val contentColor = if (isClarification) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (isClarification) Icons.Filled.Info else Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = message,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = contentColor,
+            )
+            IconButton(onClick = onDismiss) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Tutup pesan",
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun SettingsDialog(
+    apiKeyHint: String?,
+    apiKeyError: String?,
+    apiKeyConfigured: Boolean,
+    sttEngine: SttEngineChoice,
+    sttBenchmark: SttBenchmarkUiState,
+    commandState: CommandUiState,
+    onSave: (String) -> Boolean,
+    onClear: () -> Unit,
+    onEngineSelected: (SttEngineChoice) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val apiKeyState = rememberTextFieldState()
+    val apiKeyText = apiKeyState.text.toString()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = "Pengaturan",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "OPENAI API KEY",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (apiKeyHint != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Tersimpan: $apiKeyHint",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Key disimpan terenkripsi di perangkat dan hanya dipakai untuk request OpenAI dari HP ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SecureTextField(
+                        state = apiKeyState,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (apiKeyConfigured) "Key baru" else "API key") },
+                        placeholder = { Text("sk-...") },
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    apiKeyError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (apiKeyConfigured) {
+                        TextButton(
+                            onClick = onClear,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                            contentPadding = PaddingValues(0.dp),
+                        ) {
+                            Text("Hapus key tersimpan")
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "PENGUJIAN STT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    SttEngineSelector(selected = sttEngine, onSelected = onEngineSelected)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BenchmarkRow(label = "Android", latencyMs = sttBenchmark.androidMs)
+                        BenchmarkRow(label = "OpenAI", latencyMs = sttBenchmark.openAiMs)
+                    }
+                    benchmarkNote(sttBenchmark)?.let { note ->
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (commandState.latencyMs != null) {
+                        Text(
+                            text = "Perintah terakhir: ${commandState.latencyMs} ms · ${commandState.totalTokens ?: "-"} token",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (apiKeyText.isNotBlank() && onSave(apiKeyText)) onDismiss()
+                },
+                enabled = apiKeyText.isNotBlank(),
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup")
+            }
+        },
+    )
+}
+
+@Composable
+private fun BenchmarkRow(label: String, latencyMs: Long?) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = latencyMs?.let { "$it ms" } ?: "Belum diuji",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (latencyMs != null) FontWeight.Medium else FontWeight.Normal,
+            color = if (latencyMs != null) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+private fun benchmarkNote(benchmark: SttBenchmarkUiState): String? {
+    val androidMs = benchmark.androidMs ?: return null
+    val openAiMs = benchmark.openAiMs ?: return null
+    return when {
+        androidMs < openAiMs -> "Android ${openAiMs - androidMs} ms lebih cepat"
+        openAiMs < androidMs -> "OpenAI ${androidMs - openAiMs} ms lebih cepat"
+        else -> "Kedua engine sama cepat"
     }
 }

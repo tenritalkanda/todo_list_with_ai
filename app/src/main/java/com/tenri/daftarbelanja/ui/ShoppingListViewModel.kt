@@ -89,6 +89,10 @@ class ShoppingListViewModel(
         }
     }
 
+    fun dismissCommandMessage() {
+        _commandState.update { it.copy(message = null) }
+    }
+
     suspend fun transcribeAudio(audioFile: java.io.File): String =
         (audioTranscriptionEngine ?: error("Speech transcription belum tersedia")).transcribe(audioFile).text
 

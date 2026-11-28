@@ -13,10 +13,22 @@ import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -25,7 +37,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.io.File
 import kotlinx.coroutines.launch
@@ -39,20 +55,47 @@ enum class SttEngineChoice(val label: String) {
 fun SttEngineSelector(
     selected: SttEngineChoice,
     onSelected: (SttEngineChoice) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    androidx.compose.foundation.layout.Row {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+            )
+            .padding(4.dp),
+    ) {
         SttEngineChoice.entries.forEach { engine ->
-            TextButton(
+            val isSelected = engine == selected
+            Surface(
+                selected = isSelected,
                 onClick = { onSelected(engine) },
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = if (engine == selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                ),
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.surface
+                } else {
+                    Color.Transparent
+                },
+                shadowElevation = if (isSelected) 1.dp else 0.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
             ) {
-                Text(engine.label)
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = engine.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
             }
         }
     }
@@ -62,25 +105,34 @@ fun SttEngineSelector(
 fun VoiceInputButton(
     engine: SttEngineChoice,
     enabled: Boolean,
+    isProcessing: Boolean,
     transcribeCloud: suspend (File) -> String,
     onTranscript: (String, Long, String) -> Unit,
+    onCaptureStateChanged: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentOnTranscript by rememberUpdatedState(onTranscript)
     val currentTranscribeCloud by rememberUpdatedState(transcribeCloud)
+    val currentOnCaptureStateChanged by rememberUpdatedState(onCaptureStateChanged)
     var isCapturing by remember { mutableStateOf(false) }
+    var isTranscribing by remember { mutableStateOf(false) }
     var audioCapture by remember { mutableStateOf<AudioCapture?>(null) }
+
+    fun setCapturing(value: Boolean) {
+        isCapturing = value
+        currentOnCaptureStateChanged(value)
+    }
 
     val androidCapture = remember {
         AndroidSpeechCapture(
             context = context,
             onResult = { transcript, latencyMs ->
-                isCapturing = false
+                setCapturing(false)
                 currentOnTranscript(transcript, latencyMs, SttEngineChoice.ANDROID.label)
             },
             onError = { message ->
-                isCapturing = false
+                setCapturing(false)
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             },
         )
@@ -89,13 +141,16 @@ fun VoiceInputButton(
     fun startCapture() {
         if (!hasAudioPermission(context)) return
         if (engine == SttEngineChoice.ANDROID) {
-            isCapturing = androidCapture.start()
-            if (!isCapturing) Toast.makeText(context, "Speech recognizer Android tidak tersedia.", Toast.LENGTH_SHORT).show()
+            if (androidCapture.start()) {
+                setCapturing(true)
+            } else {
+                Toast.makeText(context, "Speech recognizer Android tidak tersedia.", Toast.LENGTH_SHORT).show()
+            }
         } else {
             val capture = AudioCapture(context)
             if (capture.start()) {
                 audioCapture = capture
-                isCapturing = true
+                setCapturing(true)
             } else {
                 Toast.makeText(context, "Recorder tidak bisa dimulai.", Toast.LENGTH_SHORT).show()
             }
@@ -103,19 +158,20 @@ fun VoiceInputButton(
     }
 
     fun stopCapture() {
-        if (engine == SttEngineChoice.ANDROID) {
+        val capture = audioCapture
+        if (capture == null) {
             androidCapture.stop()
             return
         }
-        val capture = audioCapture ?: return
         val audioFile = capture.stop()
         audioCapture = null
-        isCapturing = false
+        setCapturing(false)
         if (audioFile == null) {
             Toast.makeText(context, "Rekaman kosong.", Toast.LENGTH_SHORT).show()
             return
         }
         scope.launch {
+            isTranscribing = true
             val transcriptionStartedAt = System.currentTimeMillis()
             runCatching { currentTranscribeCloud(audioFile) }
                 .onSuccess { transcript ->
@@ -128,6 +184,7 @@ fun VoiceInputButton(
                 .onFailure {
                     Toast.makeText(context, "Transkripsi OpenAI gagal.", Toast.LENGTH_SHORT).show()
                 }
+            isTranscribing = false
             audioFile.delete()
         }
     }
@@ -135,7 +192,12 @@ fun VoiceInputButton(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) startCapture() else Toast.makeText(context, "Izin mikrofon dibutuhkan.", Toast.LENGTH_SHORT).show()
+        if (granted) {
+            startCapture()
+        } else {
+            setCapturing(false)
+            Toast.makeText(context, "Izin mikrofon dibutuhkan.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     DisposableEffect(Unit) {
@@ -145,7 +207,7 @@ fun VoiceInputButton(
         }
     }
 
-    TextButton(
+    FilledIconButton(
         onClick = {
             if (isCapturing) {
                 stopCapture()
@@ -155,9 +217,43 @@ fun VoiceInputButton(
                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         },
-        enabled = enabled,
+        enabled = !isProcessing && !isTranscribing && (enabled || isCapturing),
+        modifier = Modifier.size(56.dp),
+        shape = CircleShape,
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = if (isCapturing) {
+                MaterialTheme.colorScheme.secondary
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+            contentColor = if (isCapturing) {
+                MaterialTheme.colorScheme.onSecondary
+            } else {
+                MaterialTheme.colorScheme.onPrimary
+            },
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+        ),
     ) {
-        Text(if (isCapturing) "Stop" else "Mic")
+        when {
+            isProcessing || isTranscribing -> CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                strokeWidth = 2.5.dp,
+            )
+
+            isCapturing -> Icon(
+                imageVector = AppIcons.Stop,
+                contentDescription = "Hentikan rekaman",
+                modifier = Modifier.size(22.dp),
+            )
+
+            else -> Icon(
+                imageVector = AppIcons.Mic,
+                contentDescription = "Mulai perintah suara",
+                modifier = Modifier.size(26.dp),
+            )
+        }
     }
 }
 
