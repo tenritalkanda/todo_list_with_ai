@@ -12,6 +12,7 @@
 
 # Package Files #
 *.jar
+!gradle/wrapper/gradle-wrapper.jar
 *.war
 *.nar
 *.ear
@@ -25,3 +26,35 @@ replay_pid*
 
 # Kotlin Gradle plugin data, see https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
 .kotlin/
+
+# Gradle
+.gradle/
+build/
+app/build/
+
+# Android Studio / IntelliJ
+local.properties
+.idea/
+*.iml
+captures/
+
+# Signing & secrets
+*.jks
+*.keystore
+*.p12
+keystore.properties
+
+# Build artifacts outside build/
+*.apk
+*.aab
+*.hprof
+
+# macOS
+.DS_Store
+
+# Tooling
+.devin/
+.playwright-mcp/
+screenshots/
+playwright-report/
+test-results/
