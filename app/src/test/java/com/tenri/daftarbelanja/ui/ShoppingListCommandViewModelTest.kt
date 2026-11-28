@@ -75,7 +75,7 @@ class ShoppingListCommandViewModelTest {
     }
 
     @Test
-    fun voiceCommandUpdatesSttBenchmark() = runTest(dispatcher) {
+    fun voiceCommandKeepsSttLatencyInCommandState() = runTest(dispatcher) {
         val repository = FakeRepository()
         val viewModel = ShoppingListViewModel(
             repository = repository,
@@ -88,7 +88,24 @@ class ShoppingListCommandViewModelTest {
         viewModel.processTextCommand("tambah jeruk 2 kg", sttLatencyMs = 120, sttEngine = "Android")
         advanceUntilIdle()
 
-        assertEquals(120L, viewModel.sttBenchmark.value.androidMs)
+        assertEquals(120L, viewModel.commandState.value.sttLatencyMs)
+        assertEquals("Android", viewModel.commandState.value.sttEngine)
+    }
+
+
+    @Test
+    fun commandWithoutCodingPortalKeyShowsProviderMessage() = runTest(dispatcher) {
+        val viewModel = ShoppingListViewModel(
+            repository = FakeRepository(),
+            apiKeyStore = FakeKeyStore(storedKey = null),
+            nluEngine = FakeNluEngine(ParsedNlu.Unknown),
+        )
+
+        viewModel.processTextCommand("tambah jeruk 2 kg")
+        advanceUntilIdle()
+
+        assertEquals("Coding Portal API key belum diatur.", viewModel.commandState.value.message)
+        assertTrue(viewModel.commandState.value.isClarification)
     }
 
     private class FakeNluEngine(private val result: ParsedNlu) : NluEngine {
@@ -99,8 +116,8 @@ class ShoppingListCommandViewModelTest {
         ): NluInference = NluInference(result, 10)
     }
 
-    private class FakeKeyStore : ApiKeyStore {
-        override fun readKey(): String? = "test-openai-api-key-1234567890"
+    private class FakeKeyStore(private val storedKey: String? = "ppe-sk-test-key-1234567890") : ApiKeyStore {
+        override fun readKey(): String? = storedKey
         override fun saveKey(key: String) = Unit
         override fun clear() = Unit
     }

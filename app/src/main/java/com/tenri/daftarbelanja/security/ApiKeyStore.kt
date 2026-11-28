@@ -33,15 +33,18 @@ class SecureApiKeyStore(context: Context) : ApiKeyStore {
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+                .takeIf { normalizeCodingPortalApiKey(it) != null }
         }.getOrElse {
+            null
+        } ?: run {
             clear()
             null
         }
     }
 
     override fun saveKey(key: String) {
-        val normalizedKey = requireNotNull(normalizeOpenAiApiKey(key)) {
-            "OpenAI API key tidak valid"
+        val normalizedKey = requireNotNull(normalizeCodingPortalApiKey(key)) {
+            "Coding Portal API key tidak valid"
         }
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())

@@ -86,7 +86,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
-import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
@@ -96,9 +95,7 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
     val apiKeyHint by viewModel.apiKeyHint.collectAsStateWithLifecycle()
     val apiKeyError by viewModel.apiKeyError.collectAsStateWithLifecycle()
     val commandState by viewModel.commandState.collectAsStateWithLifecycle()
-    val sttBenchmark by viewModel.sttBenchmark.collectAsStateWithLifecycle()
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var sttEngine by rememberSaveable { mutableStateOf(SttEngineChoice.ANDROID) }
     var isVoiceCapturing by remember { mutableStateOf(false) }
     val commandFieldState = rememberTextFieldState()
 
@@ -152,11 +149,9 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
             isVoiceCapturing = isVoiceCapturing,
             enabled = inputEnabled,
             fieldState = commandFieldState,
-            engine = sttEngine,
             onSubmit = { viewModel.processTextCommand(it) },
             onDismissFeedback = viewModel::dismissCommandMessage,
             onVoiceCaptureChanged = { isVoiceCapturing = it },
-            transcribeCloud = viewModel::transcribeAudio,
             onTranscript = { transcript, sttLatencyMs, engineLabel ->
                 viewModel.processTextCommand(transcript, sttLatencyMs, engineLabel)
             },
@@ -168,12 +163,8 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
             apiKeyHint = apiKeyHint,
             apiKeyError = apiKeyError,
             apiKeyConfigured = apiKeyConfigured,
-            sttEngine = sttEngine,
-            sttBenchmark = sttBenchmark,
-            commandState = commandState,
             onSave = viewModel::saveApiKey,
             onClear = viewModel::clearApiKey,
-            onEngineSelected = { sttEngine = it },
             onDismiss = { showSettings = false },
         )
     }
@@ -321,7 +312,7 @@ private fun ApiKeyCard(onClick: () -> Unit) {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Atur key OpenAI agar perintah suara bisa diproses.",
+                    text = "Atur key Coding Portal agar perintah suara bisa diproses.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
                 )
@@ -599,11 +590,9 @@ private fun CommandDock(
     isVoiceCapturing: Boolean,
     enabled: Boolean,
     fieldState: TextFieldState,
-    engine: SttEngineChoice,
     onSubmit: (String) -> Unit,
     onDismissFeedback: () -> Unit,
     onVoiceCaptureChanged: (Boolean) -> Unit,
-    transcribeCloud: suspend (File) -> String,
     onTranscript: (String, Long, String) -> Unit,
 ) {
     Surface(
@@ -639,10 +628,8 @@ private fun CommandDock(
                     )
                     Spacer(Modifier.width(10.dp))
                     VoiceInputButton(
-                        engine = engine,
                         enabled = enabled,
                         isProcessing = commandState.isProcessing,
-                        transcribeCloud = transcribeCloud,
                         onTranscript = onTranscript,
                         onCaptureStateChanged = onVoiceCaptureChanged,
                     )
@@ -781,12 +768,8 @@ private fun SettingsDialog(
     apiKeyHint: String?,
     apiKeyError: String?,
     apiKeyConfigured: Boolean,
-    sttEngine: SttEngineChoice,
-    sttBenchmark: SttBenchmarkUiState,
-    commandState: CommandUiState,
     onSave: (String) -> Boolean,
     onClear: () -> Unit,
-    onEngineSelected: (SttEngineChoice) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val apiKeyState = rememberTextFieldState()
@@ -809,7 +792,7 @@ private fun SettingsDialog(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "OPENAI API KEY",
+                        text = "CODING PORTAL API KEY",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -832,7 +815,7 @@ private fun SettingsDialog(
                         }
                     }
                     Text(
-                        text = "Key disimpan terenkripsi di perangkat dan hanya dipakai untuk request OpenAI dari HP ini.",
+                        text = "Key disimpan terenkripsi di perangkat dan hanya dipakai untuk request Coding Portal dari HP ini.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -840,7 +823,7 @@ private fun SettingsDialog(
                         state = apiKeyState,
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(if (apiKeyConfigured) "Key baru" else "API key") },
-                        placeholder = { Text("sk-...") },
+                        placeholder = { Text("ppe-sk-...") },
                         shape = RoundedCornerShape(14.dp),
                     )
                     apiKeyError?.let { error ->
@@ -862,35 +845,6 @@ private fun SettingsDialog(
                         }
                     }
                 }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "PENGUJIAN STT",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    SttEngineSelector(selected = sttEngine, onSelected = onEngineSelected)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BenchmarkRow(label = "Android", latencyMs = sttBenchmark.androidMs)
-                        BenchmarkRow(label = "OpenAI", latencyMs = sttBenchmark.openAiMs)
-                    }
-                    benchmarkNote(sttBenchmark)?.let { note ->
-                        Text(
-                            text = note,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    if (commandState.latencyMs != null) {
-                        Text(
-                            text = "Perintah terakhir: ${commandState.latencyMs} ms · ${commandState.totalTokens ?: "-"} token",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
             }
         },
         confirmButton = {
@@ -909,39 +863,4 @@ private fun SettingsDialog(
             }
         },
     )
-}
-
-@Composable
-private fun BenchmarkRow(label: String, latencyMs: Long?) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = latencyMs?.let { "$it ms" } ?: "Belum diuji",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (latencyMs != null) FontWeight.Medium else FontWeight.Normal,
-            color = if (latencyMs != null) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
-    }
-}
-
-private fun benchmarkNote(benchmark: SttBenchmarkUiState): String? {
-    val androidMs = benchmark.androidMs ?: return null
-    val openAiMs = benchmark.openAiMs ?: return null
-    return when {
-        androidMs < openAiMs -> "Android ${openAiMs - androidMs} ms lebih cepat"
-        openAiMs < androidMs -> "OpenAI ${androidMs - openAiMs} ms lebih cepat"
-        else -> "Kedua engine sama cepat"
-    }
 }

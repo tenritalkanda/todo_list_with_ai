@@ -6,19 +6,24 @@ import org.junit.Test
 
 class ApiKeyValidatorTest {
     @Test
-    fun acceptsAndTrimsPlausibleOpenAiKey() {
-        val key = "test-openai-api-key-1234567890"
+    fun acceptsAndTrimsCodingPortalKey() {
+        val key = "ppe-sk-test-key-1234567890"
 
-        assertEquals(key, normalizeOpenAiApiKey("  $key  "))
+        assertEquals(key, normalizeCodingPortalApiKey("  $key  "))
     }
 
     @Test
     fun rejectsBlankKey() {
-        assertNull(normalizeOpenAiApiKey("   "))
+        assertNull(normalizeCodingPortalApiKey("   "))
     }
 
     @Test
     fun rejectsTooShortKey() {
-        assertNull(normalizeOpenAiApiKey("sk-short"))
+        assertNull(normalizeCodingPortalApiKey("ppe-sk-short"))
+    }
+
+    @Test
+    fun rejectsNonCodingPortalKey() {
+        assertNull(normalizeCodingPortalApiKey("sk-openai-test-key-1234567890"))
     }
 }

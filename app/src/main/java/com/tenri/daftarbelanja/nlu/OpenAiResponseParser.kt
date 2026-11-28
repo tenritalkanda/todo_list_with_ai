@@ -9,36 +9,30 @@ data class OpenAiTextResponse(
 )
 
 @Serializable
-private data class ResponsesEnvelope(
-    val output: List<ResponseOutputItem> = emptyList(),
-    val usage: ResponseUsage? = null,
+private data class ChatCompletionEnvelope(
+    val choices: List<ChatCompletionChoice> = emptyList(),
+    val usage: ChatCompletionUsage? = null,
 )
 
 @Serializable
-private data class ResponseOutputItem(
-    val type: String? = null,
-    val content: List<ResponseContentItem> = emptyList(),
+private data class ChatCompletionChoice(
+    val message: ChatCompletionMessage? = null,
 )
 
 @Serializable
-private data class ResponseContentItem(
-    val type: String? = null,
-    val text: String? = null,
+private data class ChatCompletionMessage(
+    val content: String? = null,
 )
 
 @Serializable
-private data class ResponseUsage(
+private data class ChatCompletionUsage(
     val total_tokens: Int? = null,
 )
 
 private val openAiJson = Json { ignoreUnknownKeys = true }
 
-fun parseOpenAiResponse(payload: String): OpenAiTextResponse {
-    val envelope = openAiJson.decodeFromString<ResponsesEnvelope>(payload)
-    val text = envelope.output
-        .filter { it.type == "message" }
-        .flatMap { it.content }
-        .firstOrNull { it.type == "output_text" && !it.text.isNullOrBlank() }
-        ?.text
+fun parseChatCompletionResponse(payload: String): OpenAiTextResponse {
+    val envelope = openAiJson.decodeFromString<ChatCompletionEnvelope>(payload)
+    val text = envelope.choices.firstOrNull()?.message?.content?.takeIf { it.isNotBlank() }
     return OpenAiTextResponse(text, envelope.usage?.total_tokens)
 }

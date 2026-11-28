@@ -7,13 +7,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
 import com.tenri.daftarbelanja.data.ShoppingListRepository
-import com.tenri.daftarbelanja.nlu.AudioTranscriptionEngine
 import com.tenri.daftarbelanja.nlu.CommandResult
 import com.tenri.daftarbelanja.nlu.NluEngine
 import com.tenri.daftarbelanja.nlu.ParsedNlu
 import com.tenri.daftarbelanja.nlu.ShoppingCommandExecutor
 import com.tenri.daftarbelanja.security.ApiKeyStore
-import com.tenri.daftarbelanja.security.normalizeOpenAiApiKey
+import com.tenri.daftarbelanja.security.normalizeCodingPortalApiKey
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,11 +26,6 @@ import kotlinx.coroutines.launch
 data class ShoppingListUiState(
     val items: List<ShoppingItemEntity> = emptyList(),
     val isLoading: Boolean = true,
-)
-
-data class SttBenchmarkUiState(
-    val androidMs: Long? = null,
-    val openAiMs: Long? = null,
 )
 
 data class CommandUiState(
@@ -49,7 +43,6 @@ class ShoppingListViewModel(
     private val repository: ShoppingListRepository,
     private val apiKeyStore: ApiKeyStore,
     private val nluEngine: NluEngine? = null,
-    private val audioTranscriptionEngine: AudioTranscriptionEngine? = null,
 ) : ViewModel() {
     private val commandExecutor = ShoppingCommandExecutor(repository)
     private var lastAffectedName: String? = null
@@ -74,9 +67,6 @@ class ShoppingListViewModel(
     private val _commandState = MutableStateFlow(CommandUiState())
     val commandState: StateFlow<CommandUiState> = _commandState.asStateFlow()
 
-    private val _sttBenchmark = MutableStateFlow(SttBenchmarkUiState())
-    val sttBenchmark: StateFlow<SttBenchmarkUiState> = _sttBenchmark.asStateFlow()
-
     init {
         val storedKey = apiKeyStore.readKey()
         _apiKeyConfigured.value = storedKey != null
@@ -93,9 +83,6 @@ class ShoppingListViewModel(
         _commandState.update { it.copy(message = null) }
     }
 
-    suspend fun transcribeAudio(audioFile: java.io.File): String =
-        (audioTranscriptionEngine ?: error("Speech transcription belum tersedia")).transcribe(audioFile).text
-
     fun processTextCommand(
         rawText: String,
         sttLatencyMs: Long? = null,
@@ -106,22 +93,12 @@ class ShoppingListViewModel(
         if (!_apiKeyConfigured.value) {
             _commandState.value = CommandUiState(
                 transcript = transcript,
-                message = "OpenAI API key belum diatur.",
+                message = "Coding Portal API key belum diatur.",
                 isClarification = true,
             )
             return
         }
         val engine = nluEngine ?: return
-
-        if (sttLatencyMs != null) {
-            _sttBenchmark.update { benchmark ->
-                when (sttEngine) {
-                    "Android" -> benchmark.copy(androidMs = sttLatencyMs)
-                    "OpenAI" -> benchmark.copy(openAiMs = sttLatencyMs)
-                    else -> benchmark
-                }
-            }
-        }
 
         _commandState.update {
             it.copy(transcript = transcript, message = null, isProcessing = true, isClarification = false)
@@ -171,7 +148,7 @@ class ShoppingListViewModel(
     }
 
     fun saveApiKey(rawKey: String): Boolean {
-        val normalizedKey = normalizeOpenAiApiKey(rawKey)
+        val normalizedKey = normalizeCodingPortalApiKey(rawKey)
         if (normalizedKey == null) {
             _apiKeyError.value = "API key terlalu pendek atau tidak valid."
             return false
@@ -200,9 +177,9 @@ class ShoppingListViewModel(
     }
 
     private fun Throwable.userMessage(): String = when {
-        this is IOException -> "Tidak bisa terhubung ke OpenAI. Cek koneksi internet."
-        message?.contains("HTTP 401") == true -> "OpenAI API key tidak valid atau tidak aktif."
-        message?.contains("HTTP 429") == true -> "Limit OpenAI sedang penuh. Coba lagi sebentar lagi."
+        this is IOException -> "Tidak bisa terhubung ke Coding Portal. Cek koneksi internet."
+        message?.contains("HTTP 401") == true -> "Coding Portal API key tidak valid atau tidak aktif."
+        message?.contains("HTTP 429") == true -> "Limit Coding Portal sedang penuh. Coba lagi sebentar lagi."
         else -> "Perintah gagal diproses. Coba lagi."
     }
 
@@ -213,9 +190,8 @@ class ShoppingListViewModel(
             repository: ShoppingListRepository,
             apiKeyStore: ApiKeyStore,
             nluEngine: NluEngine? = null,
-            audioTranscriptionEngine: AudioTranscriptionEngine? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ShoppingListViewModel(repository, apiKeyStore, nluEngine, audioTranscriptionEngine) }
+            initializer { ShoppingListViewModel(repository, apiKeyStore, nluEngine) }
         }
     }
 }

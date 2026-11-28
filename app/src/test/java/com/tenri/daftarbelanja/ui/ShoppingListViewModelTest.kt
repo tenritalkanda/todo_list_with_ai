@@ -59,7 +59,7 @@ class ShoppingListViewModelTest {
     fun saveApiKeyStoresNormalizedKeyAndUpdatesState() {
         val store = FakeApiKeyStore()
         val viewModel = ShoppingListViewModel(FakeShoppingListRepository(), store)
-        val key = "test-openai-api-key-1234567890"
+        val key = "ppe-sk-test-key-1234567890"
 
         val result = viewModel.saveApiKey("  $key  ")
 
@@ -85,7 +85,7 @@ class ShoppingListViewModelTest {
 
     @Test
     fun clearApiKeyRemovesStoredKeyAndState() {
-        val store = FakeApiKeyStore().apply { saveKey("test-openai-api-key-1234567890") }
+        val store = FakeApiKeyStore().apply { saveKey("ppe-sk-test-key-1234567890") }
         val viewModel = ShoppingListViewModel(FakeShoppingListRepository(), store)
 
         viewModel.clearApiKey()

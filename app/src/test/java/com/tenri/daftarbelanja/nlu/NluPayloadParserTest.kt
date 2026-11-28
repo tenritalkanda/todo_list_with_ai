@@ -5,6 +5,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NluPayloadParserTest {
+
+    @Test
+    fun parsesMarkdownFencedJsonPayload() {
+        val payload = """
+            ```json
+            {
+              "type": "clarification",
+              "actions": [],
+              "clarification": "Barang mana yang dimaksud?"
+            }
+            ```
+        """.trimIndent()
+
+        val result = parseNluPayload(payload)
+
+        assertTrue(result is ParsedNlu.Clarification)
+        assertEquals("Barang mana yang dimaksud?", (result as ParsedNlu.Clarification).message)
+    }
+
     @Test
     fun parsesMultiItemAddAction() {
         val payload = """

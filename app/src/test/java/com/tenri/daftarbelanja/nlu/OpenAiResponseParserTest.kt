@@ -6,18 +6,22 @@ import org.junit.Test
 
 class OpenAiResponseParserTest {
     @Test
-    fun extractsOutputTextFromResponsesApiPayload() {
+    fun extractsOutputTextFromChatCompletionPayload() {
         val response = """
             {
-              "id":"resp_1",
-              "output":[
-                {"type":"message","content":[{"type":"output_text","text":"{\"type\":\"actions\"}"}]}
+              "id":"chatcmpl_1",
+              "choices":[
+                {
+                  "index":0,
+                  "message":{"role":"assistant","content":"{\"type\":\"actions\"}"},
+                  "finish_reason":"stop"
+                }
               ],
-              "usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}
+              "usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}
             }
         """.trimIndent()
 
-        val parsed = parseOpenAiResponse(response)
+        val parsed = parseChatCompletionResponse(response)
 
         assertEquals("{\"type\":\"actions\"}", parsed.outputText)
         assertEquals(15, parsed.totalTokens)
@@ -25,7 +29,7 @@ class OpenAiResponseParserTest {
 
     @Test
     fun returnsNullOutputWhenMessageMissing() {
-        val parsed = parseOpenAiResponse("""{"output":[],"usage":{"total_tokens":0}}""")
+        val parsed = parseChatCompletionResponse("""{"choices":[],"usage":{"total_tokens":0}}""")
 
         assertNull(parsed.outputText)
     }
