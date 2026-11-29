@@ -5,12 +5,19 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.tenri.daftarbelanja.data.BackupStore
 import com.tenri.daftarbelanja.data.ReceiptEntity
 import com.tenri.daftarbelanja.data.ReceiptItemEntity
 import com.tenri.daftarbelanja.data.ReceiptRepository
 import com.tenri.daftarbelanja.data.ReceiptWithItems
+import com.tenri.daftarbelanja.data.ShoppingBackup
+import com.tenri.daftarbelanja.data.ShoppingBackupCodec
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
 import com.tenri.daftarbelanja.data.ShoppingListRepository
+import com.tenri.daftarbelanja.data.toBackupItem
+import com.tenri.daftarbelanja.data.toBackupReceipt
+import com.tenri.daftarbelanja.data.toEntities
+import com.tenri.daftarbelanja.data.toEntity
 import com.tenri.daftarbelanja.nlu.AiDebugExchange
 import com.tenri.daftarbelanja.nlu.AiDebugStore
 import com.tenri.daftarbelanja.nlu.CommandResult
@@ -50,6 +57,11 @@ data class CommandUiState(
     val mapsUrl: String? = null,
 )
 
+data class BackupUiState(
+    val inProgress: Boolean = false,
+    val message: String? = null,
+)
+
 class ShoppingListViewModel(
     private val repository: ShoppingListRepository,
     private val apiKeyStore: ApiKeyStore,
@@ -58,6 +70,7 @@ class ShoppingListViewModel(
     private val themeStore: ThemeStore? = null,
     private val receiptRepository: ReceiptRepository? = null,
     private val receiptScanEngine: ReceiptScanEngine? = null,
+    private val backupStore: BackupStore? = null,
 ) : ViewModel() {
     private val commandExecutor = ShoppingCommandExecutor(repository)
     private var lastAffectedName: String? = null
@@ -92,6 +105,9 @@ class ShoppingListViewModel(
 
     private val _themeMode = MutableStateFlow(themeStore?.read() ?: ThemeMode.SYSTEM)
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _backupState = MutableStateFlow(BackupUiState())
+    val backupState: StateFlow<BackupUiState> = _backupState.asStateFlow()
 
     val receiptHistory: StateFlow<List<ReceiptWithItems>> = (
         receiptRepository?.observeReceiptsWithItems() ?: flowOf(emptyList())
@@ -140,6 +156,74 @@ class ShoppingListViewModel(
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         themeStore?.write(mode)
+    }
+
+    suspend fun exportBackupJson(): String? {
+        val store = backupStore
+        if (store == null) {
+            _backupState.value = BackupUiState(message = "Fitur backup tidak tersedia.")
+            return null
+        }
+        _backupState.value = BackupUiState(inProgress = true)
+        return try {
+            val items = store.loadItems().map { it.toBackupItem() }
+            val receipts = store.loadReceipts().map { it.toBackupReceipt() }
+            val json = ShoppingBackupCodec.encode(
+                ShoppingBackup(
+                    exportedAt = System.currentTimeMillis(),
+                    apiKey = apiKeyStore.readKey(),
+                    themeMode = _themeMode.value.name.lowercase(),
+                    items = items,
+                    receipts = receipts,
+                ),
+            )
+            _backupState.value = BackupUiState(
+                message = "Backup siap: ${items.size} item, ${receipts.size} struk.",
+            )
+            json
+        } catch (error: Exception) {
+            _backupState.value = BackupUiState(message = "Gagal membuat backup. Coba lagi.")
+            null
+        }
+    }
+
+    suspend fun restoreBackupJson(raw: String): Boolean {
+        val store = backupStore
+        if (store == null) {
+            _backupState.value = BackupUiState(message = "Fitur backup tidak tersedia.")
+            return false
+        }
+        _backupState.value = BackupUiState(inProgress = true)
+        return try {
+            val backup = ShoppingBackupCodec.decode(raw)
+            store.replaceAll(
+                items = backup.items.map { it.toEntity() },
+                receipts = backup.receipts.map { it.toEntities() },
+            )
+            backup.themeMode
+                ?.let { stored -> ThemeMode.entries.firstOrNull { it.name.equals(stored, ignoreCase = true) } }
+                ?.let(::setThemeMode)
+            val restoredKey = backup.apiKey?.let(::normalizeCodingPortalApiKey)
+            if (restoredKey != null && runCatching { apiKeyStore.saveKey(restoredKey) }.isSuccess) {
+                _apiKeyConfigured.value = true
+                _apiKeyHint.value = restoredKey.apiKeyHint()
+                _apiKeyError.value = null
+            }
+            _backupState.value = BackupUiState(
+                message = "Restore selesai: ${backup.items.size} item, ${backup.receipts.size} struk.",
+            )
+            true
+        } catch (error: IllegalArgumentException) {
+            _backupState.value = BackupUiState(message = error.message ?: "File backup tidak valid.")
+            false
+        } catch (error: Exception) {
+            _backupState.value = BackupUiState(message = "Restore gagal. Coba lagi.")
+            false
+        }
+    }
+
+    fun setBackupMessage(message: String?) {
+        _backupState.update { it.copy(inProgress = false, message = message) }
     }
 
     fun processTextCommand(
@@ -365,6 +449,7 @@ class ShoppingListViewModel(
             themeStore: ThemeStore? = null,
             receiptRepository: ReceiptRepository? = null,
             receiptScanEngine: ReceiptScanEngine? = null,
+            backupStore: BackupStore? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ShoppingListViewModel(
@@ -375,6 +460,7 @@ class ShoppingListViewModel(
                     themeStore,
                     receiptRepository,
                     receiptScanEngine,
+                    backupStore,
                 )
             }
         }

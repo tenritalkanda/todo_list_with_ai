@@ -14,6 +14,7 @@ import androidx.sqlite.async.executeSQL
 abstract class AppDatabase : RoomDatabase() {
     abstract fun shoppingItemDao(): ShoppingItemDao
     abstract fun receiptDao(): ReceiptDao
+    abstract fun backupDao(): BackupDao
 }
 
 val MIGRATION_1_2 = object : Migration(1, 2) {

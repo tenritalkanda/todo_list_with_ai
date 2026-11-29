@@ -2,6 +2,8 @@ package com.tenri.daftarbelanja.ui
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -67,6 +69,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.SecureTextField
 import androidx.compose.material3.Surface
@@ -84,6 +87,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -117,10 +121,15 @@ import com.tenri.daftarbelanja.data.ReceiptWithItems
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
 import com.tenri.daftarbelanja.data.normalizeItemName
 import com.tenri.daftarbelanja.nlu.AiDebugExchange
+import java.time.LocalDate
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAB_SHOPPING = 0
 private const val TAB_MAPS = 1
+private const val MAX_BACKUP_CHARS = 10_000_000
 
 @Composable
 fun ShoppingListScreen(
@@ -138,15 +147,58 @@ fun ShoppingListScreen(
     val aiDebugExchange by viewModel.aiDebugExchange.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val receiptHistory by viewModel.receiptHistory.collectAsStateWithLifecycle()
+    val backupState by viewModel.backupState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var selectedTab by rememberSaveable { mutableIntStateOf(TAB_SHOPPING) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showReceiptHistory by rememberSaveable { mutableStateOf(false) }
     var isVoiceCapturing by remember { mutableStateOf(false) }
     var editorTarget by remember { mutableStateOf<ItemEditorTarget?>(null) }
+    var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
     val commandFieldState = rememberTextFieldState()
     val receiptImageLaunchers = rememberReceiptImageLaunchers { image ->
         viewModel.scanReceipt(image.bytes, image.mimeType)
+    }
+
+    val backupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val json = viewModel.exportBackupJson() ?: return@launch
+            val message = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                        output.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("Output stream tidak tersedia")
+                }
+            }.fold(
+                onSuccess = { "Backup tersimpan." },
+                onFailure = { "Gagal menulis file backup." },
+            )
+            viewModel.setBackupMessage(message)
+        }
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    } ?: error("Input stream tidak tersedia")
+                }
+            }.getOrElse {
+                viewModel.setBackupMessage("Gagal membaca file backup.")
+                return@launch
+            }
+            if (text.length > MAX_BACKUP_CHARS) {
+                viewModel.setBackupMessage("File backup terlalu besar.")
+                return@launch
+            }
+            pendingRestoreJson = text
+        }
     }
 
     val pendingItems = remember(state.items) { state.items.filterNot { it.isBought } }
@@ -209,7 +261,6 @@ fun ShoppingListScreen(
                 onDismissFeedback = viewModel::dismissCommandMessage,
                 onCommand = viewModel::processMapsCommand,
                 onCaptureStateChanged = { isVoiceCapturing = it },
-                isVoiceCapturing = isVoiceCapturing,
                 modifier = Modifier.weight(1f),
             )
 
@@ -296,9 +347,44 @@ fun ShoppingListScreen(
             apiKeyError = apiKeyError,
             apiKeyConfigured = apiKeyConfigured,
             aiDebugExchange = aiDebugExchange,
+            backupMessage = backupState.message,
+            backupInProgress = backupState.inProgress,
+            onBackup = { backupLauncher.launch("daftar-belanja-${LocalDate.now()}.json") },
+            onRestore = {
+                restoreLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+            },
             onSave = viewModel::saveApiKey,
             onClear = viewModel::clearApiKey,
             onDismiss = { showSettings = false },
+        )
+    }
+
+    pendingRestoreJson?.let { json ->
+        AlertDialog(
+            onDismissRequest = { pendingRestoreJson = null },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Restore dari backup?") },
+            text = {
+                Text(
+                    "Semua daftar belanja dan riwayat struk saat ini akan diganti dengan isi file backup. Tema dan API key ikut dipulihkan. Tindakan ini tidak bisa dibatalkan.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRestoreJson = null
+                        scope.launch { viewModel.restoreBackupJson(json) }
+                    },
+                ) {
+                    Text("Restore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreJson = null }) {
+                    Text("Batal")
+                }
+            },
         )
     }
 }
@@ -983,8 +1069,6 @@ private fun CommandDock(
     onOpenReceiptHistory: () -> Unit,
     onTranscript: (String, Long, String) -> Unit,
 ) {
-    var voiceCommitted by remember { mutableStateOf("") }
-    var voicePartial by remember { mutableStateOf("") }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
@@ -1008,17 +1092,6 @@ private fun CommandDock(
                             onDismiss = onDismissFeedback,
                         )
                     }
-                }
-                AnimatedVisibility(
-                    visible = isVoiceCapturing,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
-                ) {
-                    VoiceTranscriptPanel(
-                        committed = voiceCommitted,
-                        partial = voicePartial,
-                        modifier = Modifier.padding(bottom = 10.dp),
-                    )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CommandField(
@@ -1045,14 +1118,10 @@ private fun CommandDock(
                         onVoiceStartConsumed = onSignalConsumed,
                         onTranscript = onTranscript,
                         onCaptureStateChanged = onVoiceCaptureChanged,
-                        onLiveTextChanged = { committed, partial ->
-                            voiceCommitted = committed
-                            voicePartial = partial
-                        },
                     )
                 }
                 val statusHint = when {
-                    isVoiceCapturing -> "Mendengarkan… ketuk stop untuk langsung kirim"
+                    isVoiceCapturing -> "Merekam… ketuk tombol untuk berhenti"
                     commandState.isProcessing -> "Memproses perintah…"
                     !apiKeyConfigured -> "Atur API key untuk mulai menggunakan perintah suara"
                     else -> null
@@ -1086,12 +1155,9 @@ private fun MapsCommandTab(
     onDismissFeedback: () -> Unit,
     onCommand: (String) -> Unit,
     onCaptureStateChanged: (Boolean) -> Unit,
-    isVoiceCapturing: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val fieldState = rememberTextFieldState()
-    var voiceCommitted by remember { mutableStateOf("") }
-    var voicePartial by remember { mutableStateOf("") }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -1167,17 +1233,6 @@ private fun MapsCommandTab(
                     )
                 }
             }
-            AnimatedVisibility(
-                visible = isVoiceCapturing,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                VoiceTranscriptPanel(
-                    committed = voiceCommitted,
-                    partial = voicePartial,
-                    modifier = Modifier.padding(bottom = 10.dp),
-                )
-            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CommandField(
                     fieldState = fieldState,
@@ -1192,10 +1247,6 @@ private fun MapsCommandTab(
                     isProcessing = isProcessing,
                     onTranscript = { transcript, _, _ -> onCommand(transcript) },
                     onCaptureStateChanged = onCaptureStateChanged,
-                    onLiveTextChanged = { committed, partial ->
-                        voiceCommitted = committed
-                        voicePartial = partial
-                    },
                 )
             }
         }
@@ -1388,6 +1439,10 @@ private fun SettingsDialog(
     apiKeyError: String?,
     apiKeyConfigured: Boolean,
     aiDebugExchange: AiDebugExchange?,
+    backupMessage: String?,
+    backupInProgress: Boolean,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit,
     onSave: (String) -> Boolean,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
@@ -1463,6 +1518,49 @@ private fun SettingsDialog(
                         ) {
                             Text("Hapus key tersimpan")
                         }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "CADANGAN",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Backup daftar belanja, riwayat struk, tema, dan API key ke satu file JSON. Pilih Google Drive sebagai lokasi supaya tersimpan di cloud.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "File backup berisi API key — simpan di Drive pribadi dan jangan dibagikan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onBackup,
+                            enabled = !backupInProgress,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Backup ke Drive")
+                        }
+                        OutlinedButton(
+                            onClick = onRestore,
+                            enabled = !backupInProgress,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Restore dari Drive")
+                        }
+                    }
+                    backupMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 

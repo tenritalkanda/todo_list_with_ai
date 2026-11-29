@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
             themeStore = SharedPreferencesThemeStore(app),
             receiptRepository = app.receiptRepository,
             receiptScanEngine = codingPortalClient,
+            backupStore = app.backupStore,
         )
     }
 
