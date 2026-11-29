@@ -18,6 +18,8 @@ import com.tenri.daftarbelanja.ui.ShoppingListViewModel
 import com.tenri.daftarbelanja.widget.QuickMicWidgetProvider
 
 class MainActivity : ComponentActivity() {
+    // Widget pakai counter, bukan boolean: Compose hanya trigger ulang saat
+    // nilai berubah, jadi tiap tap menaikkan counter supaya dianggap event baru.
     private val voiceShoppingSignal = mutableIntStateOf(0)
     private val openMapsSignal = mutableIntStateOf(0)
     private val askAnythingSignal = mutableIntStateOf(0)

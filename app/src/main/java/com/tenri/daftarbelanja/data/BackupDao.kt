@@ -29,6 +29,8 @@ abstract class BackupDao {
     @Insert
     abstract suspend fun insertReceiptItems(items: List<ReceiptItemEntity>)
 
+    // Restore hapus semua data lama sebelum insert — tanpa transaksi,
+    // kegagalan di tengah jalan meninggalkan database kosong.
     @Transaction
     open suspend fun replaceAll(
         items: List<ShoppingItemEntity>,
@@ -44,6 +46,7 @@ abstract class BackupDao {
     }
 }
 
+/** Akses baca/tulis penuh ke semua tabel untuk kebutuhan backup dan restore. */
 interface BackupStore {
     suspend fun loadItems(): List<ShoppingItemEntity>
 

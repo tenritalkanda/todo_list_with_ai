@@ -35,6 +35,11 @@ sealed interface ShoppingAction {
 private fun String.sentenceCase(): String =
     replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
 
+// Matching sengaja longgar dua arah: "susu" cocok dengan "susu uht",
+// dan "susu uht" juga cocok dengan "susu".
+private fun normalizedNameMatches(normalizedName: String, normalizedTarget: String): Boolean =
+    normalizedName.contains(normalizedTarget) || normalizedTarget.contains(normalizedName)
+
 sealed interface CommandResult {
     val message: String
 
@@ -43,6 +48,10 @@ sealed interface CommandResult {
     data class Failure(override val message: String) : CommandResult
 }
 
+/**
+ * Menjalankan aksi hasil parsing AI. `lastAffectedName` = barang terakhir yang
+ * dibahas, supaya perintah lanjutan tanpa nama ("jumlahnya jadi 2") tahu targetnya.
+ */
 class ShoppingCommandExecutor(
     private val repository: ShoppingListRepository,
 ) {
@@ -238,9 +247,7 @@ class ShoppingCommandExecutor(
         val allItems = repository.getItems()
         val exact = allItems.filter { it.normalizedName == normalizedTarget }
         val matches = exact.ifEmpty {
-            allItems.filter {
-                it.normalizedName.contains(normalizedTarget) || normalizedTarget.contains(it.normalizedName)
-            }
+            allItems.filter { normalizedNameMatches(it.normalizedName, normalizedTarget) }
         }
         return matches.sortedBy { it.isBought }
     }
@@ -254,6 +261,8 @@ class ShoppingCommandExecutor(
         return "Daftar belanja: $content."
     }
 
+    // Barang belum dibeli didahulukan saat resolve — aksi seperti hapus atau
+    // ubah jumlah hampir selalu ditujukan ke belanjaan yang belum dibeli.
     private suspend fun resolveItem(
         targetName: String?,
         lastAffectedName: String?,
@@ -271,9 +280,7 @@ class ShoppingCommandExecutor(
             val exact = pool.filter { it.normalizedName == normalizedTarget }
             if (exact.size == 1) return exact.single()
             if (exact.size > 1) return null
-            val partial = pool.filter {
-                it.normalizedName.contains(normalizedTarget) || normalizedTarget.contains(it.normalizedName)
-            }
+            val partial = pool.filter { normalizedNameMatches(it.normalizedName, normalizedTarget) }
             if (partial.size == 1) return partial.single()
             if (partial.size > 1) return null
         }
@@ -291,9 +298,7 @@ class ShoppingCommandExecutor(
         }
         val normalizedTarget = normalizeItemName(effectiveTarget)
         val matches = repository.getItems()
-            .filter {
-                it.normalizedName.contains(normalizedTarget) || normalizedTarget.contains(it.normalizedName)
-            }
+            .filter { normalizedNameMatches(it.normalizedName, normalizedTarget) }
             .sortedBy { it.isBought }
         return if (matches.size > 1) {
             CommandResult.Clarification("Ada beberapa barang mirip: ${matches.joinToString(", ") { it.name }}. Yang mana yang dimaksud?")

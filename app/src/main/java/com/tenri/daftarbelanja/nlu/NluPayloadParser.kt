@@ -69,6 +69,8 @@ fun parseNluPayload(payload: String): ParsedNlu {
     return if (actions.isEmpty()) ParsedNlu.Unknown else ParsedNlu.Actions(actions)
 }
 
+// Model kadang tetap membungkus output dengan fence ```json walaupun
+// prompt sudah melarang — kupas dulu sebelum di-parse.
 fun unwrapMarkdownJson(payload: String): String {
     val lines = payload.trim().lines()
     return if (lines.size >= 3 && lines.first().trim().startsWith("```") && lines.last().trim() == "```") {

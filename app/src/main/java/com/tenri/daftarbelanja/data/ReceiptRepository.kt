@@ -8,6 +8,7 @@ interface ReceiptRepository {
     suspend fun saveReceipt(receipt: ReceiptEntity, items: List<ReceiptItemEntity>): ReceiptEntity
 }
 
+/** Validasi hasil scan AI sebelum masuk database — output AI tidak selalu benar. */
 class RoomReceiptRepository(
     private val dao: ReceiptDao,
     private val now: () -> Long = System::currentTimeMillis,

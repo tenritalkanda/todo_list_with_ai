@@ -11,6 +11,10 @@ data class AiDebugExchange(
     val errorMessage: String? = null,
 )
 
+/**
+ * Menyimpan request/response AI terakhir di memori untuk debug viewer
+ * di pengaturan. Hanya sesi berjalan — tidak ditulis ke disk.
+ */
 class AiDebugStore {
     private val _lastExchange = MutableStateFlow<AiDebugExchange?>(null)
     val lastExchange: StateFlow<AiDebugExchange?> = _lastExchange.asStateFlow()

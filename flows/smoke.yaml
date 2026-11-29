@@ -1,0 +1,44 @@
+appId: com.tenri.daftarbelanja
+name: Smoke test — tambah item, centang, hapus, tab Maps, pengaturan
+tags:
+  - smoke
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Daftar masih kosong"
+
+# Tambah barang lewat dialog manual
+- tapOn: "Tambah barang"
+- assertVisible: "Nama barang"
+- tapOn: "Nama barang"
+- inputText: "Jeruk"
+- tapOn: "Jumlah"
+- inputText: "2"
+- tapOn: "Satuan"
+- inputText: "kg"
+- tapOn: "Simpan"
+- assertVisible: "Jeruk"
+- assertVisible: "2 kg"
+
+# Ketuk item untuk tandai sudah dibeli
+- tapOn: "Jeruk"
+- assertVisible: "SUDAH DIBELI"
+
+# Geser item untuk hapus — swipe harus hampir selebar layar supaya
+# melewati threshold dismiss (start dari tengah item tidak cukup jauh)
+- swipe:
+    start: "90%, 41%"
+    end: "10%, 41%"
+    duration: 250
+- assertNotVisible: "Jeruk"
+- assertVisible: "Daftar masih kosong"
+
+# Tab Maps tampil
+- tapOn: "Cari di Maps"
+- assertVisible: "Cari tempat atau rute"
+
+# Dialog pengaturan tampil
+- tapOn: "Pengaturan"
+- assertVisible: "CODING PORTAL API KEY"
+- tapOn: "Tutup"
+- assertNotVisible: "CODING PORTAL API KEY"

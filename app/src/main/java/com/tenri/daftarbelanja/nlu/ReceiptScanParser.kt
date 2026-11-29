@@ -71,6 +71,8 @@ private fun JsonObject.doubleValue(key: String): Double? =
 
 private fun JsonElement.jsonPrimitiveOrNull(): JsonPrimitive? = this as? JsonPrimitive
 
+// Harga di struk Indonesia sering pakai pemisah ribuan ("15.000" atau
+// "15,000") dan model kadang mengembalikannya sebagai string, bukan number.
 private fun parseFlexibleLong(primitive: JsonPrimitive): Long? {
     val raw = primitive.content.trim()
     if (raw.isEmpty() || raw.equals("null", ignoreCase = true)) return null

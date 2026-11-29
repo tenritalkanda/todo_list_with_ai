@@ -16,6 +16,10 @@ data class ReceiptImageData(
     val mimeType: String = "image/jpeg",
 )
 
+/**
+ * Membaca foto struk untuk dikirim ke AI: koreksi rotasi EXIF (orientasi sering
+ * cuma metadata), lalu kecilkan ke 1600px — megapixel besar cuma membengkakkan upload.
+ */
 fun readReceiptImage(contentResolver: ContentResolver, uri: Uri): ReceiptImageData {
     val orientation = contentResolver.openInputStream(uri)?.use { input ->
         runCatching {

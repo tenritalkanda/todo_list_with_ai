@@ -7,6 +7,8 @@ fun formatItemQuantity(quantity: Double?, unit: String?): String? {
     return listOfNotNull(formattedQuantity.ifEmpty { null }, unit).joinToString(" ").ifEmpty { null }
 }
 
+// Indonesia menulis desimal pakai koma ("2,5 kg"), jadi tampilan dan input
+// selalu dalam format koma, dikonversi ke titik hanya saat parsing.
 fun formatQuantityInput(quantity: Double?): String =
     quantity?.let {
         BigDecimal.valueOf(it).stripTrailingZeros().toPlainString().replace('.', ',')

@@ -18,7 +18,13 @@ interface ApiKeyStore {
     fun clear()
 }
 
+/**
+ * Menyimpan API key terenkripsi AES-GCM. Kunci enkripsinya dibuat di dalam
+ * AndroidKeyStore, jadi tidak bisa diekstrak keluar dari hardware/TEE.
+ */
 class SecureApiKeyStore(context: Context) : ApiKeyStore {
+    // Nama legacy "openai" dari sebelum migrasi ke Coding Portal. Jangan di-rename:
+    // key yang sudah tersimpan di HP user tidak akan terbaca lagi.
     private val preferences = context.applicationContext.getSharedPreferences(
         "secure_openai_api_key",
         Context.MODE_PRIVATE,
@@ -79,6 +85,7 @@ class SecureApiKeyStore(context: Context) : ApiKeyStore {
 
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        // Lihat alasan nama legacy "openai" di deklarasi preferences di atas.
         const val KEY_ALIAS = "openai_api_key wrapping key"
         const val KEY_CIPHERTEXT = "ciphertext"
         const val KEY_IV = "iv"

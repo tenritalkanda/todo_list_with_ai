@@ -13,6 +13,10 @@ sealed interface MapsCommand {
     }
 }
 
+/**
+ * Parsing perintah Maps pakai regex lokal, tanpa AI — jadi tetap jalan
+ * walaupun API key belum diatur atau HP sedang offline.
+ */
 object MapsCommandParser {
     private val directionsPattern = Regex(
         """^(?:tolong\s+)?(?:arahkan|navigasi|rute|tujuan|antar|bawa)\s+(?:saya\s+)?(?:ke|menuju)\s+(.+)$""",

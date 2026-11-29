@@ -62,6 +62,10 @@ data class BackupUiState(
     val message: String? = null,
 )
 
+/**
+ * State holder untuk seluruh layar. Dependensi dibuat opsional supaya ViewModel
+ * tetap bisa ditest tanpa engine AI atau database struk.
+ */
 class ShoppingListViewModel(
     private val repository: ShoppingListRepository,
     private val apiKeyStore: ApiKeyStore,
@@ -73,7 +77,11 @@ class ShoppingListViewModel(
     private val backupStore: BackupStore? = null,
 ) : ViewModel() {
     private val commandExecutor = ShoppingCommandExecutor(repository)
+    // Barang terakhir yang kena aksi — dipakai AI untuk memahami perintah
+    // lanjutan tanpa nama barang ("jumlahnya jadi 2").
     private var lastAffectedName: String? = null
+    // Jawaban user atas klarifikasi sebelumnya (mis. "dua-duanya") dikirim
+    // balik ke AI bersama pertanyaannya supaya konteksnya tidak hilang.
     private var previousClarification: String? = null
 
     val uiState: StateFlow<ShoppingListUiState> = repository.observeItems()
@@ -296,7 +304,7 @@ class ShoppingListViewModel(
                 onFailure = { error ->
                     _commandState.value = CommandUiState(
                         transcript = transcript,
-                        message = error.userMessage(),
+                        message = error.codingPortalErrorMessage("Perintah gagal diproses. Coba lagi."),
                         isClarification = true,
                         latencyMs = latencyMs,
                         sttLatencyMs = sttLatencyMs,
@@ -386,7 +394,7 @@ class ShoppingListViewModel(
                 },
                 onFailure = { error ->
                     _commandState.value = CommandUiState(
-                        message = error.scanUserMessage(),
+                        message = error.codingPortalErrorMessage("Struk gagal diproses. Coba foto yang lebih jelas."),
                         isClarification = true,
                         latencyMs = latencyMs,
                     )
@@ -424,18 +432,13 @@ class ShoppingListViewModel(
         _apiKeyError.value = null
     }
 
-    private fun Throwable.userMessage(): String = when {
+    // Pesan error teknis tidak pernah ditampilkan mentah ke user — semua
+    // dipetakan ke kalimat yang bisa dipahami non-developer.
+    private fun Throwable.codingPortalErrorMessage(fallback: String): String = when {
         this is IOException -> "Tidak bisa terhubung ke Coding Portal. Cek koneksi internet."
         message?.contains("HTTP 401") == true -> "Coding Portal API key tidak valid atau tidak aktif."
         message?.contains("HTTP 429") == true -> "Limit Coding Portal sedang penuh. Coba lagi sebentar lagi."
-        else -> "Perintah gagal diproses. Coba lagi."
-    }
-
-    private fun Throwable.scanUserMessage(): String = when {
-        this is IOException -> "Tidak bisa terhubung ke Coding Portal. Cek koneksi internet."
-        message?.contains("HTTP 401") == true -> "Coding Portal API key tidak valid atau tidak aktif."
-        message?.contains("HTTP 429") == true -> "Limit Coding Portal sedang penuh. Coba lagi sebentar lagi."
-        else -> "Struk gagal diproses. Coba foto yang lebih jelas."
+        else -> fallback
     }
 
     private fun String.apiKeyHint(): String = "••••${takeLast(4)}"

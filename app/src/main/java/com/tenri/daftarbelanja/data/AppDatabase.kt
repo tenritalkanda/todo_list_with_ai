@@ -17,6 +17,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun backupDao(): BackupDao
 }
 
+// Tabel struk belum ada di v1, jadi migrasi ini membuatnya dari nol.
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override suspend fun migrate(connection: SQLiteConnection) {
         connection.executeSQL(

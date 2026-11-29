@@ -223,6 +223,10 @@ fun VoiceInputButton(
 private fun hasAudioPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+/**
+ * Wrapper tipis SpeechRecognizer bawaan Android. Wajib di-release saat
+ * composable hilang supaya mikrofon tidak bocor.
+ */
 private class AndroidSpeechCapture(
     context: Context,
     private val onResult: (String, Long) -> Unit,
@@ -246,6 +250,8 @@ private class AndroidSpeechCapture(
                         } else {
                             onResult(
                                 transcript,
+                                // Latency dihitung dari akhir ucapan; kalau callback
+                                // onEndOfSpeech tidak pernah datang, pakai awal rekam.
                                 System.currentTimeMillis() - speechEndedAt.takeIf { it > 0L }.orDefault(startedAt),
                             )
                         }

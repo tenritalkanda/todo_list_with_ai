@@ -46,6 +46,10 @@ data class BackupReceiptItem(
     val totalPrice: Long? = null,
 )
 
+/**
+ * Encode/decode file backup JSON. Kalau format berubah incompatible, naikkan
+ * SCHEMA_VERSION — restore menolak versi lain supaya data user tidak rusak.
+ */
 object ShoppingBackupCodec {
     const val SCHEMA_VERSION = 1
 
@@ -103,7 +107,7 @@ fun ShoppingItemEntity.toBackupItem(): BackupItem = BackupItem(
 )
 
 fun BackupItem.toEntity(): ShoppingItemEntity {
-    val cleanName = name.trim().replace(Regex("\\s+"), " ")
+    val cleanName = collapseWhitespace(name)
     return ShoppingItemEntity(
         name = cleanName,
         normalizedName = normalizeItemName(cleanName),

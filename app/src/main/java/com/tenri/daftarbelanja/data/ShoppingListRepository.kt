@@ -2,6 +2,10 @@ package com.tenri.daftarbelanja.data
 
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Satu-satunya pintu baca/tulis daftar belanja — validasi dipusatkan di sini
+ * supaya semua jalur input (suara, manual, restore backup) lewat aturan yang sama.
+ */
 interface ShoppingListRepository {
     fun observeItems(): Flow<List<ShoppingItemEntity>>
 
@@ -54,7 +58,7 @@ class RoomShoppingListRepository(
     override suspend fun deleteItem(id: Long): Boolean = dao.deleteById(id) > 0
 
     private fun cleanName(name: String): String {
-        val cleaned = name.trim().replace(Regex("\\s+"), " ")
+        val cleaned = collapseWhitespace(name)
         require(cleaned.isNotEmpty()) { "Nama barang tidak boleh kosong" }
         return cleaned
     }
@@ -67,5 +71,10 @@ class RoomShoppingListRepository(
         unit?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 }
 
+fun collapseWhitespace(value: String): String =
+    value.trim().replace(Regex("\\s+"), " ")
+
+// Cek duplikat dan pencarian selalu pakai nama versi normalized,
+// biar "Susu ", "susu", dan "SUSU" dianggap barang yang sama.
 fun normalizeItemName(name: String): String =
-    name.trim().replace(Regex("\\s+"), " ").lowercase()
+    collapseWhitespace(name).lowercase()

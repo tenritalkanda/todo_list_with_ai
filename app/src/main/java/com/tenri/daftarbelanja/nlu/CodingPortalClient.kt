@@ -37,6 +37,10 @@ data class ReceiptScanInference(
     val totalTokens: Int?,
 )
 
+/**
+ * Client HTTP ke Coding Portal. Request/response dicatat ke [AiDebugStore]
+ * untuk debug viewer di pengaturan — Authorization header tidak ikut dicatat.
+ */
 class CodingPortalClient(
     private val apiKeyProvider: () -> String?,
     private val httpClient: OkHttpClient = OkHttpClient(),
@@ -89,20 +93,9 @@ class CodingPortalClient(
             }
         }
 
-        val payloadJson = payload.toString()
-        debugStore?.recordRequest(payloadJson)
-        try {
-            val body = postJson(CHAT_COMPLETIONS_URL, apiKey, payloadJson)
-            debugStore?.recordResponse(body)
-            val response = parseChatCompletionResponse(body)
-            val output = response.outputText ?: throw IllegalStateException("Coding Portal tidak mengembalikan output")
-            NluInference(parseNluPayload(output), response.totalTokens)
-        } catch (error: Exception) {
-            debugStore?.recordError(error.message ?: error.javaClass.simpleName)
-            throw error
-        }
+        val (parsed, totalTokens) = executeChatCompletion(apiKey, payload.toString(), ::parseNluPayload)
+        NluInference(parsed, totalTokens)
     }
-
 
     override suspend fun scanReceipt(
         imageBytes: ByteArray,
@@ -143,14 +136,24 @@ class CodingPortalClient(
             }
         }
 
-        val payloadJson = payload.toString()
+        val (scan, totalTokens) = executeChatCompletion(apiKey, payload.toString(), ::parseReceiptScanPayload)
+        ReceiptScanInference(scan, totalTokens)
+    }
+
+    // Parsing output ikut di dalam try supaya response AI yang tidak valid
+    // juga tercatat di debug store, bukan cuma error jaringan.
+    private fun <T> executeChatCompletion(
+        apiKey: String,
+        payloadJson: String,
+        parseOutput: (String) -> T,
+    ): Pair<T, Int?> {
         debugStore?.recordRequest(payloadJson)
         try {
             val body = postJson(CHAT_COMPLETIONS_URL, apiKey, payloadJson)
             debugStore?.recordResponse(body)
             val response = parseChatCompletionResponse(body)
             val output = response.outputText ?: throw IllegalStateException("Coding Portal tidak mengembalikan output")
-            ReceiptScanInference(parseReceiptScanPayload(output), response.totalTokens)
+            return parseOutput(output) to response.totalTokens
         } catch (error: Exception) {
             debugStore?.recordError(error.message ?: error.javaClass.simpleName)
             throw error
