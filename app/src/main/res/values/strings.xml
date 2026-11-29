@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Daftar Belanja</string>
+    <string name="widget_quick_mic_label">Perintah suara</string>
+    <string name="widget_quick_mic_description">Mulai perintah suara dengan sekali ketuk</string>
+    <string name="widget_quick_mic_content_description">Mulai perintah suara</string>
 </resources>

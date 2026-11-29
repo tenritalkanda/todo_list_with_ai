@@ -1,5 +1,7 @@
 package com.tenri.daftarbelanja.ui
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -64,8 +67,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.SecureTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -74,7 +79,9 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -84,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -100,6 +108,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tenri.daftarbelanja.data.ReceiptWithItems
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
@@ -107,8 +116,15 @@ import com.tenri.daftarbelanja.data.normalizeItemName
 import com.tenri.daftarbelanja.nlu.AiDebugExchange
 import kotlin.math.roundToInt
 
+private const val TAB_SHOPPING = 0
+private const val TAB_MAPS = 1
+
 @Composable
-fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
+fun ShoppingListScreen(
+    viewModel: ShoppingListViewModel,
+    startVoiceSignal: Int = 0,
+    onVoiceStartConsumed: () -> Unit = {},
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val apiKeyConfigured by viewModel.apiKeyConfigured.collectAsStateWithLifecycle()
     val apiKeyHint by viewModel.apiKeyHint.collectAsStateWithLifecycle()
@@ -117,6 +133,10 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
     val aiDebugExchange by viewModel.aiDebugExchange.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val receiptHistory by viewModel.receiptHistory.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var selectedTab by rememberSaveable {
+        mutableIntStateOf(if (startVoiceSignal > 0) TAB_MAPS else TAB_SHOPPING)
+    }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showReceiptHistory by rememberSaveable { mutableStateOf(false) }
     var isVoiceCapturing by remember { mutableStateOf(false) }
@@ -130,12 +150,26 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
     val boughtItems = remember(state.items) { state.items.filter { it.isBought } }
     val inputEnabled = apiKeyConfigured && !commandState.isProcessing && !isVoiceCapturing
 
+    LaunchedEffect(startVoiceSignal) {
+        if (startVoiceSignal > 0) selectedTab = TAB_MAPS
+    }
+
+    LaunchedEffect(commandState.mapsUrl) {
+        val url = commandState.mapsUrl ?: return@LaunchedEffect
+        viewModel.consumeMapsRequest()
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+            .onFailure {
+                Toast.makeText(context, "Google Maps tidak bisa dibuka.", Toast.LENGTH_SHORT).show()
+            }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
         ScreenHeader(
+            tab = selectedTab,
             totalItems = state.items.size,
             boughtItems = boughtItems.size,
             themeMode = themeMode,
@@ -145,52 +179,82 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
             modifier = Modifier.statusBarsPadding(),
         )
 
-        if (!apiKeyConfigured) {
-            ApiKeyCard(onClick = { showSettings = true })
+        SecondaryTabRow(selectedTabIndex = selectedTab) {
+            Tab(
+                selected = selectedTab == TAB_SHOPPING,
+                onClick = { selectedTab = TAB_SHOPPING },
+                text = { Text("Daftar Belanja") },
+            )
+            Tab(
+                selected = selectedTab == TAB_MAPS,
+                onClick = { selectedTab = TAB_MAPS },
+                text = { Text("Cari di Maps") },
+            )
         }
 
-        Box(modifier = Modifier.weight(1f)) {
-            when {
-                state.isLoading -> Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        when (selectedTab) {
+            TAB_MAPS -> MapsCommandTab(
+                enabled = !commandState.isProcessing && !isVoiceCapturing,
+                isProcessing = commandState.isProcessing,
+                message = commandState.message,
+                isClarification = commandState.isClarification,
+                onDismissFeedback = viewModel::dismissCommandMessage,
+                onCommand = viewModel::processMapsCommand,
+                onCaptureStateChanged = { isVoiceCapturing = it },
+                startVoiceSignal = startVoiceSignal,
+                onVoiceStartConsumed = onVoiceStartConsumed,
+                modifier = Modifier.weight(1f),
+            )
+
+            else -> Column(modifier = Modifier.weight(1f)) {
+                if (!apiKeyConfigured) {
+                    ApiKeyCard(onClick = { showSettings = true })
                 }
 
-                state.items.isEmpty() -> EmptyShoppingList(
-                    suggestionsEnabled = apiKeyConfigured,
-                    onSuggestionSelected = { suggestion ->
-                        commandFieldState.edit { replace(0, length, suggestion) }
-                    },
-                )
+                Box(modifier = Modifier.weight(1f)) {
+                    when {
+                        state.isLoading -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        }
 
-                else -> ShoppingItems(
-                    pendingItems = pendingItems,
-                    boughtItems = boughtItems,
-                    onBoughtChanged = viewModel::setBought,
-                    onDeleteItem = viewModel::deleteItem,
-                    onEditItem = { editorTarget = ItemEditorTarget.Edit(it) },
+                        state.items.isEmpty() -> EmptyShoppingList(
+                            suggestionsEnabled = apiKeyConfigured,
+                            onSuggestionSelected = { suggestion ->
+                                commandFieldState.edit { replace(0, length, suggestion) }
+                            },
+                        )
+
+                        else -> ShoppingItems(
+                            pendingItems = pendingItems,
+                            boughtItems = boughtItems,
+                            onBoughtChanged = viewModel::setBought,
+                            onDeleteItem = viewModel::deleteItem,
+                            onEditItem = { editorTarget = ItemEditorTarget.Edit(it) },
+                        )
+                    }
+                }
+
+                CommandDock(
+                    commandState = commandState,
+                    apiKeyConfigured = apiKeyConfigured,
+                    isVoiceCapturing = isVoiceCapturing,
+                    enabled = inputEnabled,
+                    fieldState = commandFieldState,
+                    onSubmit = { viewModel.processTextCommand(it) },
+                    onDismissFeedback = viewModel::dismissCommandMessage,
+                    onVoiceCaptureChanged = { isVoiceCapturing = it },
+                    onOpenCameraScan = receiptImageLaunchers.openCamera,
+                    onOpenGalleryScan = receiptImageLaunchers.openGallery,
+                    onOpenReceiptHistory = { showReceiptHistory = true },
+                    onTranscript = { transcript, sttLatencyMs, engineLabel ->
+                        viewModel.processTextCommand(transcript, sttLatencyMs, engineLabel)
+                    },
                 )
             }
         }
-
-        CommandDock(
-            commandState = commandState,
-            apiKeyConfigured = apiKeyConfigured,
-            isVoiceCapturing = isVoiceCapturing,
-            enabled = inputEnabled,
-            fieldState = commandFieldState,
-            onSubmit = { viewModel.processTextCommand(it) },
-            onDismissFeedback = viewModel::dismissCommandMessage,
-            onVoiceCaptureChanged = { isVoiceCapturing = it },
-            onOpenCameraScan = receiptImageLaunchers.openCamera,
-            onOpenGalleryScan = receiptImageLaunchers.openGallery,
-            onOpenReceiptHistory = { showReceiptHistory = true },
-            onTranscript = { transcript, sttLatencyMs, engineLabel ->
-                viewModel.processTextCommand(transcript, sttLatencyMs, engineLabel)
-            },
-        )
     }
 
     if (showReceiptHistory) {
@@ -231,6 +295,7 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
 
 @Composable
 private fun ScreenHeader(
+    tab: Int,
     totalItems: Int,
     boughtItems: Int,
     themeMode: ThemeMode,
@@ -239,6 +304,7 @@ private fun ScreenHeader(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isShoppingTab = tab == TAB_SHOPPING
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -247,32 +313,34 @@ private fun ScreenHeader(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "RENCANA BELANJA",
+                    text = if (isShoppingTab) "RENCANA BELANJA" else "GOOGLE MAPS",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Daftar Belanja",
+                    text = if (isShoppingTab) "Daftar Belanja" else "Cari di Maps",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
             }
-            FilledTonalIconButton(
-                onClick = onAddItem,
-                modifier = Modifier.size(48.dp),
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Tambah barang",
-                    modifier = Modifier.size(22.dp),
-                )
+            if (isShoppingTab) {
+                FilledTonalIconButton(
+                    onClick = onAddItem,
+                    modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Tambah barang",
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
             }
-            Spacer(Modifier.width(8.dp))
             ThemeModeButton(themeMode = themeMode, onThemeModeSelected = onThemeModeSelected)
             Spacer(Modifier.width(8.dp))
             FilledTonalIconButton(
@@ -291,7 +359,7 @@ private fun ScreenHeader(
             }
         }
 
-        if (totalItems > 0) {
+        if (isShoppingTab && totalItems > 0) {
             Spacer(Modifier.height(18.dp))
             ProgressCard(bought = boughtItems, total = totalItems)
         }
@@ -978,6 +1046,116 @@ private fun CommandDock(
     }
 }
 
+@Composable
+private fun MapsCommandTab(
+    enabled: Boolean,
+    isProcessing: Boolean,
+    message: String?,
+    isClarification: Boolean,
+    onDismissFeedback: () -> Unit,
+    onCommand: (String) -> Unit,
+    onCaptureStateChanged: (Boolean) -> Unit,
+    startVoiceSignal: Int,
+    onVoiceStartConsumed: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fieldState = rememberTextFieldState()
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Place,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp),
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = "Cari tempat atau rute",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Ucapkan atau ketik perintah. Google Maps terbuka dengan rute lengkap warna kemacetan atau hasil terdekat.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+            ExampleCommandChip(
+                text = "Arahkan ke Monas",
+                onClick = { fieldState.edit { replace(0, length, "Arahkan ke Monas") } },
+            )
+            Spacer(Modifier.height(8.dp))
+            ExampleCommandChip(
+                text = "Cari spbu terdekat",
+                onClick = { fieldState.edit { replace(0, length, "Cari spbu terdekat") } },
+            )
+            Spacer(Modifier.height(8.dp))
+            ExampleCommandChip(
+                text = "Cari apotek yang buka sekarang",
+                onClick = { fieldState.edit { replace(0, length, "Cari apotek yang buka sekarang") } },
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+        ) {
+            AnimatedVisibility(
+                visible = message != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                message?.let {
+                    CommandFeedback(
+                        message = it,
+                        isClarification = isClarification,
+                        onDismiss = onDismissFeedback,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CommandField(
+                    fieldState = fieldState,
+                    enabled = enabled,
+                    onSubmit = onCommand,
+                    modifier = Modifier.weight(1f),
+                    placeholder = "Arahkan ke… atau cari … terdekat",
+                )
+                Spacer(Modifier.width(10.dp))
+                VoiceInputButton(
+                    enabled = enabled,
+                    isProcessing = isProcessing,
+                    startVoiceSignal = startVoiceSignal,
+                    onVoiceStartConsumed = onVoiceStartConsumed,
+                    onTranscript = { transcript, _, _ -> onCommand(transcript) },
+                    onCaptureStateChanged = onCaptureStateChanged,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun ReceiptScanButton(
@@ -1041,6 +1219,7 @@ private fun CommandField(
     enabled: Boolean,
     onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
+    placeholder: String = "Ketik perintah…",
 ) {
     fun submit() {
         val command = fieldState.text.toString().trim()
@@ -1055,7 +1234,7 @@ private fun CommandField(
         enabled = enabled,
         placeholder = {
             Text(
-                text = "Ketik perintah…",
+                text = placeholder,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

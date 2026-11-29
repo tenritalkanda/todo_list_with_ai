@@ -14,6 +14,8 @@ import com.tenri.daftarbelanja.data.ShoppingListRepository
 import com.tenri.daftarbelanja.nlu.AiDebugExchange
 import com.tenri.daftarbelanja.nlu.AiDebugStore
 import com.tenri.daftarbelanja.nlu.CommandResult
+import com.tenri.daftarbelanja.nlu.MapsCommand
+import com.tenri.daftarbelanja.nlu.MapsCommandParser
 import com.tenri.daftarbelanja.nlu.NluEngine
 import com.tenri.daftarbelanja.nlu.ParsedNlu
 import com.tenri.daftarbelanja.nlu.ReceiptScanEngine
@@ -45,6 +47,7 @@ data class CommandUiState(
     val totalTokens: Int? = null,
     val sttLatencyMs: Long? = null,
     val sttEngine: String? = null,
+    val mapsUrl: String? = null,
 )
 
 class ShoppingListViewModel(
@@ -146,6 +149,14 @@ class ShoppingListViewModel(
     ) {
         val transcript = rawText.trim()
         if (transcript.isEmpty()) return
+        MapsCommandParser.parse(transcript)?.let { maps ->
+            _commandState.value = CommandUiState(
+                transcript = transcript,
+                message = maps.feedbackMessage(),
+                mapsUrl = maps.url(),
+            )
+            return
+        }
         if (!_apiKeyConfigured.value) {
             _commandState.value = CommandUiState(
                 transcript = transcript,
@@ -212,6 +223,28 @@ class ShoppingListViewModel(
         }
     }
 
+    fun processMapsCommand(rawText: String) {
+        val transcript = rawText.trim()
+        if (transcript.isEmpty()) return
+        val maps = MapsCommandParser.parse(transcript)
+        _commandState.value = if (maps != null) {
+            CommandUiState(
+                transcript = transcript,
+                message = maps.feedbackMessage(),
+                mapsUrl = maps.url(),
+            )
+        } else {
+            CommandUiState(
+                transcript = transcript,
+                message = "Itu bukan perintah Maps. Coba \"arahkan ke …\" atau \"cari … terdekat\".",
+                isClarification = true,
+            )
+        }
+    }
+
+    fun consumeMapsRequest() {
+        _commandState.update { it.copy(mapsUrl = null) }
+    }
 
     fun scanReceipt(imageBytes: ByteArray, mimeType: String = "image/jpeg") {
         if (imageBytes.isEmpty()) return
@@ -345,5 +378,13 @@ class ShoppingListViewModel(
                 )
             }
         }
+    }
+}
+
+private fun MapsCommand.feedbackMessage(): String = when (this) {
+    is MapsCommand.Directions -> "Membuka rute ke $destination di Google Maps."
+    is MapsCommand.Search -> buildString {
+        append("Mencari \"$query\" di Google Maps.")
+        if (askedOpenNow) append(" Filter \"Buka sekarang\" perlu di-tap di Maps.")
     }
 }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -179,6 +180,43 @@ class ShoppingListCommandViewModelTest {
 
         assertEquals("Coding Portal API key belum diatur.", viewModel.commandState.value.message)
         assertTrue(viewModel.commandState.value.isClarification)
+    }
+
+    @Test
+    fun mapsCommandOpensWithoutApiKeyAndSkipsEngine() = runTest(dispatcher) {
+        val engine = RecordingNluEngine(ParsedNlu.Unknown)
+        val viewModel = ShoppingListViewModel(
+            repository = FakeRepository(),
+            apiKeyStore = FakeKeyStore(storedKey = null),
+            nluEngine = engine,
+        )
+
+        viewModel.processTextCommand("arahkan ke Monas")
+        advanceUntilIdle()
+
+        val state = viewModel.commandState.value
+        assertTrue(state.mapsUrl!!.contains("destination=Monas"))
+        assertEquals("Membuka rute ke Monas di Google Maps.", state.message)
+        assertFalse(state.isProcessing)
+        assertNull(engine.lastItemNames)
+    }
+
+    @Test
+    fun mapsTabRejectsNonMapsCommandWithoutCallingEngine() = runTest(dispatcher) {
+        val engine = RecordingNluEngine(ParsedNlu.Unknown)
+        val viewModel = ShoppingListViewModel(
+            repository = FakeRepository(),
+            apiKeyStore = FakeKeyStore(),
+            nluEngine = engine,
+        )
+
+        viewModel.processMapsCommand("tambah beras 2 kg")
+        advanceUntilIdle()
+
+        val state = viewModel.commandState.value
+        assertNull(state.mapsUrl)
+        assertTrue(state.isClarification)
+        assertNull(engine.lastItemNames)
     }
 
     @Test

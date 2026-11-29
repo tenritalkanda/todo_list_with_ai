@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,12 +51,15 @@ import androidx.core.content.ContextCompat
 fun VoiceInputButton(
     enabled: Boolean,
     isProcessing: Boolean,
+    startVoiceSignal: Int = 0,
+    onVoiceStartConsumed: () -> Unit = {},
     onTranscript: (String, Long, String) -> Unit,
     onCaptureStateChanged: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val currentOnTranscript by rememberUpdatedState(onTranscript)
     val currentOnCaptureStateChanged by rememberUpdatedState(onCaptureStateChanged)
+    val currentOnVoiceStartConsumed by rememberUpdatedState(onVoiceStartConsumed)
     var isCapturing by remember { mutableStateOf(false) }
 
     fun setCapturing(value: Boolean) {
@@ -78,6 +82,7 @@ fun VoiceInputButton(
     }
 
     fun startCapture() {
+        if (isCapturing) return
         if (!hasAudioPermission(context)) return
         if (androidCapture.start()) {
             setCapturing(true)
@@ -101,8 +106,20 @@ fun VoiceInputButton(
         }
     }
 
+    LaunchedEffect(startVoiceSignal) {
+        if (startVoiceSignal <= 0) return@LaunchedEffect
+        currentOnVoiceStartConsumed()
+        if (isCapturing || isProcessing) return@LaunchedEffect
+        if (hasAudioPermission(context)) {
+            startCapture()
+        } else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            if (isCapturing) currentOnCaptureStateChanged(false)
             androidCapture.release()
         }
     }
