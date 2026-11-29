@@ -18,4 +18,18 @@ class ShoppingItemFormatterTest {
     fun formatsQuantityWithoutUnit() {
         assertEquals("3", formatItemQuantity(3.0, null))
     }
+
+    @Test
+    fun formatsEmptyQuantityForInput() {
+        assertEquals("", formatQuantityInput(null))
+        assertEquals("2,5", formatQuantityInput(2.5))
+    }
+
+    @Test
+    fun parsesQuantityInputWithCommaOrDot() {
+        assertEquals(2.5, parseQuantityInput("2,5"))
+        assertEquals(3.0, parseQuantityInput(" 3 "))
+        assertEquals(null, parseQuantityInput(""))
+        assertEquals(null, parseQuantityInput("dua"))
+    }
 }

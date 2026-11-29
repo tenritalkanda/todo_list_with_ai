@@ -94,6 +94,57 @@ class ShoppingCommandExecutorTest {
     }
 
     @Test
+    fun deleteAllMatchesRemovesEveryDuplicate() = runTest {
+        val repository = FakeRepository().apply {
+            seed(
+                item(1, "jeruk", 2.0, "kg"),
+                item(2, "jeruk", null, null),
+                item(3, "susu", 1.0, "liter"),
+            )
+        }
+        val executor = ShoppingCommandExecutor(repository)
+
+        val result = executor.execute(
+            listOf(ShoppingAction.Delete(targetName = "jeruk", allMatches = true)),
+            lastAffectedName = null,
+        )
+
+        assertTrue(result is CommandResult.Success)
+        assertEquals(listOf("susu"), repository.items.value.map { it.name })
+        assertEquals("2 barang dihapus: Jeruk.", (result as CommandResult.Success).message)
+    }
+
+    @Test
+    fun searchReportsPendingAndBoughtMatches() = runTest {
+        val repository = FakeRepository().apply {
+            seed(
+                item(1, "jeruk", 2.0, "kg"),
+                item(2, "jeruk", null, null, isBought = true),
+                item(3, "susu", 1.0, "liter"),
+            )
+        }
+        val executor = ShoppingCommandExecutor(repository)
+
+        val result = executor.execute(listOf(ShoppingAction.Search("jeruk")), lastAffectedName = null)
+
+        assertTrue(result is CommandResult.Success)
+        assertEquals(
+            "Ada 2 barang cocok: Jeruk 2 kg belum dibeli; Jeruk sudah dibeli.",
+            (result as CommandResult.Success).message,
+        )
+    }
+
+    @Test
+    fun searchMissingItemSaysNotInList() = runTest {
+        val repository = FakeRepository()
+        val executor = ShoppingCommandExecutor(repository)
+
+        val result = executor.execute(listOf(ShoppingAction.Search("jeruk")), lastAffectedName = null)
+
+        assertEquals("jeruk tidak ada di daftar belanja.", (result as CommandResult.Success).message)
+    }
+
+    @Test
     fun readReturnsCurrentListSummary() = runTest {
         val repository = FakeRepository().apply { seed(item(1, "jeruk", 2.0, "kg")) }
         val executor = ShoppingCommandExecutor(repository)

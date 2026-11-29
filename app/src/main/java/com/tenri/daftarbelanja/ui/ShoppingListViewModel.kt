@@ -58,6 +58,7 @@ class ShoppingListViewModel(
 ) : ViewModel() {
     private val commandExecutor = ShoppingCommandExecutor(repository)
     private var lastAffectedName: String? = null
+    private var previousClarification: String? = null
 
     val uiState: StateFlow<ShoppingListUiState> = repository.observeItems()
         .map { items ->
@@ -111,6 +112,24 @@ class ShoppingListViewModel(
         }
     }
 
+    fun deleteItem(item: ShoppingItemEntity) {
+        viewModelScope.launch {
+            repository.deleteItem(item.id)
+        }
+    }
+
+    fun addItem(name: String, quantity: Double?, unit: String?) {
+        viewModelScope.launch {
+            repository.addItem(name, quantity, unit)
+        }
+    }
+
+    fun editItem(item: ShoppingItemEntity, name: String, quantity: Double?, unit: String?) {
+        viewModelScope.launch {
+            repository.updateItem(item.copy(name = name, quantity = quantity, unit = unit))
+        }
+    }
+
     fun dismissCommandMessage() {
         _commandState.update { it.copy(message = null) }
     }
@@ -136,6 +155,7 @@ class ShoppingListViewModel(
             return
         }
         val engine = nluEngine ?: return
+        val clarificationContext = previousClarification
 
         _commandState.update {
             it.copy(transcript = transcript, message = null, isProcessing = true, isClarification = false)
@@ -146,7 +166,12 @@ class ShoppingListViewModel(
                 val itemNames = repository.getItems().map { item ->
                     if (item.isBought) "${item.name} (sudah dibeli)" else item.name
                 }
-                val inference = engine.parseCommand(transcript, itemNames, lastAffectedName)
+                val inference = engine.parseCommand(
+                    transcript,
+                    itemNames,
+                    lastAffectedName,
+                    clarificationContext,
+                )
                 when (val parsed = inference.parsed) {
                     is ParsedNlu.Actions -> commandExecutor.execute(parsed.actions, lastAffectedName) to inference.totalTokens
                     is ParsedNlu.Clarification -> CommandResult.Clarification(parsed.message) to inference.totalTokens
@@ -162,6 +187,7 @@ class ShoppingListViewModel(
                     if (commandResult is CommandResult.Success) {
                         lastAffectedName = commandResult.lastAffectedName ?: lastAffectedName
                     }
+                    previousClarification = (commandResult as? CommandResult.Clarification)?.message
                     _commandState.value = CommandUiState(
                         transcript = transcript,
                         message = commandResult.message,

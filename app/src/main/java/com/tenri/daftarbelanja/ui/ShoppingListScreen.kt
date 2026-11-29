@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,7 +35,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,9 +45,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
@@ -64,10 +66,13 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecureTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,13 +84,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tenri.daftarbelanja.data.ReceiptWithItems
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
+import com.tenri.daftarbelanja.data.normalizeItemName
 import com.tenri.daftarbelanja.nlu.AiDebugExchange
 import kotlin.math.roundToInt
 
@@ -109,6 +120,7 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showReceiptHistory by rememberSaveable { mutableStateOf(false) }
     var isVoiceCapturing by remember { mutableStateOf(false) }
+    var editorTarget by remember { mutableStateOf<ItemEditorTarget?>(null) }
     val commandFieldState = rememberTextFieldState()
     val receiptImageLaunchers = rememberReceiptImageLaunchers { image ->
         viewModel.scanReceipt(image.bytes, image.mimeType)
@@ -128,6 +140,7 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
             boughtItems = boughtItems.size,
             themeMode = themeMode,
             onThemeModeSelected = viewModel::setThemeMode,
+            onAddItem = { editorTarget = ItemEditorTarget.Add },
             onOpenSettings = { showSettings = true },
             modifier = Modifier.statusBarsPadding(),
         )
@@ -156,6 +169,8 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
                     pendingItems = pendingItems,
                     boughtItems = boughtItems,
                     onBoughtChanged = viewModel::setBought,
+                    onDeleteItem = viewModel::deleteItem,
+                    onEditItem = { editorTarget = ItemEditorTarget.Edit(it) },
                 )
             }
         }
@@ -185,6 +200,22 @@ fun ShoppingListScreen(viewModel: ShoppingListViewModel) {
         )
     }
 
+    editorTarget?.let { target ->
+        ItemEditorDialog(
+            target = target,
+            items = state.items,
+            onSave = { name, quantity, unit ->
+                when (target) {
+                    ItemEditorTarget.Add -> viewModel.addItem(name, quantity, unit)
+                    is ItemEditorTarget.Edit -> viewModel.editItem(target.item, name, quantity, unit)
+                }
+                editorTarget = null
+            },
+            onEditExisting = { editorTarget = ItemEditorTarget.Edit(it) },
+            onDismiss = { editorTarget = null },
+        )
+    }
+
     if (showSettings) {
         SettingsDialog(
             apiKeyHint = apiKeyHint,
@@ -204,6 +235,7 @@ private fun ScreenHeader(
     boughtItems: Int,
     themeMode: ThemeMode,
     onThemeModeSelected: (ThemeMode) -> Unit,
+    onAddItem: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -226,6 +258,21 @@ private fun ScreenHeader(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
             }
+            FilledTonalIconButton(
+                onClick = onAddItem,
+                modifier = Modifier.size(48.dp),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = "Tambah barang",
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             ThemeModeButton(themeMode = themeMode, onThemeModeSelected = onThemeModeSelected)
             Spacer(Modifier.width(8.dp))
             FilledTonalIconButton(
@@ -505,6 +552,8 @@ private fun ShoppingItems(
     pendingItems: List<ShoppingItemEntity>,
     boughtItems: List<ShoppingItemEntity>,
     onBoughtChanged: (ShoppingItemEntity, Boolean) -> Unit,
+    onDeleteItem: (ShoppingItemEntity) -> Unit,
+    onEditItem: (ShoppingItemEntity) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -519,6 +568,8 @@ private fun ShoppingItems(
                 ShoppingItemRow(
                     item = item,
                     onBoughtChanged = { isBought -> onBoughtChanged(item, isBought) },
+                    onDelete = { onDeleteItem(item) },
+                    onEdit = { onEditItem(item) },
                 )
             }
         }
@@ -530,6 +581,8 @@ private fun ShoppingItems(
                 ShoppingItemRow(
                     item = item,
                     onBoughtChanged = { isBought -> onBoughtChanged(item, isBought) },
+                    onDelete = { onDeleteItem(item) },
+                    onEdit = { onEditItem(item) },
                 )
             }
         }
@@ -569,51 +622,92 @@ private fun SectionHeader(title: String, count: Int) {
 private fun ShoppingItemRow(
     item: ShoppingItemEntity,
     onBoughtChanged: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     val quantityText = formatItemQuantity(item.quantity, item.unit)
     val checked = item.isBought
+    val dismissState = rememberSwipeToDismissBoxState()
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = if (checked) {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .toggleable(
-                    value = checked,
-                    role = Role.Checkbox,
-                    onValueChange = onBoughtChanged,
-                )
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CheckIndicator(checked = checked)
-            Spacer(Modifier.width(14.dp))
-            Text(
-                text = item.name,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (checked) FontWeight.Normal else FontWeight.SemiBold,
-                color = if (checked) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = if (dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd) {
+                    Alignment.CenterStart
                 } else {
-                    MaterialTheme.colorScheme.onSurface
+                    Alignment.CenterEnd
                 },
-                textDecoration = if (checked) TextDecoration.LineThrough else null,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (quantityText != null) {
-                Spacer(Modifier.width(12.dp))
-                QuantityPill(text = quantityText, muted = checked)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        },
+        onDismiss = { onDelete() },
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = if (checked) {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .combinedClickable(
+                        role = Role.Checkbox,
+                        onClick = { onBoughtChanged(!checked) },
+                        onLongClick = onEdit,
+                    )
+                    .semantics {
+                        toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+                        customActions = listOf(
+                            CustomAccessibilityAction("Edit ${item.name}") {
+                                onEdit()
+                                true
+                            },
+                            CustomAccessibilityAction("Hapus ${item.name}") {
+                                onDelete()
+                                true
+                            },
+                        )
+                    }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CheckIndicator(checked = checked)
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    text = item.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (checked) FontWeight.Normal else FontWeight.SemiBold,
+                    color = if (checked) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    textDecoration = if (checked) TextDecoration.LineThrough else null,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (quantityText != null) {
+                    Spacer(Modifier.width(12.dp))
+                    QuantityPill(text = quantityText, muted = checked)
+                }
             }
         }
     }
@@ -672,6 +766,136 @@ private fun QuantityPill(text: String, muted: Boolean) {
             maxLines = 1,
         )
     }
+}
+
+private sealed interface ItemEditorTarget {
+    data object Add : ItemEditorTarget
+    data class Edit(val item: ShoppingItemEntity) : ItemEditorTarget
+}
+
+@Composable
+private fun ItemEditorDialog(
+    target: ItemEditorTarget,
+    items: List<ShoppingItemEntity>,
+    onSave: (String, Double?, String?) -> Unit,
+    onEditExisting: (ShoppingItemEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val initialItem = (target as? ItemEditorTarget.Edit)?.item
+    var name by remember(target) { mutableStateOf(initialItem?.name.orEmpty()) }
+    var quantityText by remember(target) { mutableStateOf(formatQuantityInput(initialItem?.quantity)) }
+    var unitText by remember(target) { mutableStateOf(initialItem?.unit.orEmpty()) }
+    var error by remember(target) { mutableStateOf<String?>(null) }
+    var duplicate by remember(target) { mutableStateOf<ShoppingItemEntity?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = if (initialItem == null) "Tambah barang" else "Edit barang",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        error = null
+                        duplicate = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Nama barang") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextField(
+                        value = quantityText,
+                        onValueChange = {
+                            quantityText = it
+                            error = null
+                            duplicate = null
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Jumlah") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    TextField(
+                        value = unitText,
+                        onValueChange = {
+                            unitText = it
+                            error = null
+                            duplicate = null
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Satuan") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                }
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                duplicate?.let { existing ->
+                    TextButton(
+                        onClick = { onEditExisting(existing) },
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text("Edit ${existing.name}")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val cleanName = name.trim().replace(Regex("\\s+"), " ")
+                    if (cleanName.isEmpty()) {
+                        error = "Nama barang tidak boleh kosong."
+                        return@TextButton
+                    }
+                    val quantity = parseQuantityInput(quantityText)
+                    if (quantityText.isNotBlank() && (quantity == null || quantity <= 0)) {
+                        error = "Jumlah harus angka lebih dari nol."
+                        return@TextButton
+                    }
+                    val normalizedName = normalizeItemName(cleanName)
+                    val duplicateItem = if (initialItem?.normalizedName != normalizedName) {
+                        items.firstOrNull {
+                            it.id != initialItem?.id &&
+                                !it.isBought &&
+                                it.normalizedName == normalizedName
+                        }
+                    } else {
+                        null
+                    }
+                    if (duplicateItem != null) {
+                        duplicate = duplicateItem
+                        error = "$cleanName sudah ada di daftar."
+                        return@TextButton
+                    }
+                    onSave(cleanName, quantity, unitText.trim().takeIf { it.isNotEmpty() })
+                },
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        },
+    )
 }
 
 @Composable
@@ -742,7 +966,7 @@ private fun CommandDock(
                         isVoiceCapturing -> "Merekam… ketuk tombol untuk berhenti"
                         commandState.isProcessing -> "Memproses perintah…"
                         !apiKeyConfigured -> "Atur API key untuk mulai menggunakan perintah suara"
-                        else -> "Ketuk mikrofon untuk bicara atau struk untuk scan"
+                        else -> "Ketuk mikrofon, scan struk, atau tekan lama kartu untuk edit"
                     },
                     modifier = Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodySmall,

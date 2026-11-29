@@ -25,6 +25,7 @@ private data class NluActionDto(
     val quantity: Double? = null,
     val unit: String? = null,
     val isBought: Boolean? = null,
+    val allMatches: Boolean? = null,
 )
 
 @Serializable
@@ -59,7 +60,8 @@ fun parseNluPayload(payload: String): ParsedNlu {
                 unit = action.unit,
                 isBought = action.isBought,
             )
-            "delete" -> ShoppingAction.Delete(action.targetName)
+            "delete" -> ShoppingAction.Delete(action.targetName, action.allMatches == true)
+            "search" -> ShoppingAction.Search(action.targetName)
             "read" -> ShoppingAction.Read
             else -> null
         }

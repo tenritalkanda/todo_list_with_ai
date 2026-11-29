@@ -19,6 +19,7 @@ interface NluEngine {
         transcript: String,
         itemNames: List<String>,
         lastAffectedName: String?,
+        previousClarification: String? = null,
     ): NluInference
 }
 
@@ -45,17 +46,21 @@ class CodingPortalClient(
         transcript: String,
         itemNames: List<String>,
         lastAffectedName: String?,
+        previousClarification: String?,
     ): NluInference = withContext(Dispatchers.IO) {
         val apiKey = apiKeyProvider() ?: throw IllegalStateException("API key belum diatur")
         val systemPrompt = """
             Kamu mengubah perintah bahasa Indonesia menjadi aksi daftar belanja.
             Keluarkan hanya satu object JSON valid tanpa markdown, penjelasan, atau teks tambahan.
-            Aksi valid: add, read, update, delete.
+            Aksi valid: add, read, search, update, delete.
             Pahami bahasa informal, angka dalam kata, dan satuan umum seperti kg, gram, liter, ml, butir, rak, bungkus, pack, botol.
             Jika perintah lanjutan tidak menyebut barang, gunakan barang terakhir bila jelas.
+            Jika ada pertanyaan klarifikasi sebelumnya dan transkrip sekarang menjawabnya (mis. "dua-duanya", "semua", "yang dua kilo"), gunakan konteks itu untuk langsung membuat aksi. Jangan mengulang pertanyaan yang sama.
             Barang di "Barang saat ini" yang sudah dibeli ditandai "(sudah dibeli)".
+            Jika user bertanya apakah suatu barang sudah ada di daftar atau sudah dibeli (mis. "jeruk udah ada belum?", "susu udah dibeli belum?"), gunakan action search dengan targetName nama barang. Jangan gunakan action read.
             Jika user ingin menandai barang sudah dibeli, gunakan update dengan targetName barang itu dan isBought true.
             Jika user ingin membatalkan status dibeli (mis. "balikin", "belum dibeli ternyata", "batal", "uncheck"), gunakan update dengan targetName barang itu dan isBought false. Jangan pakai add untuk barang yang sudah ada, baik belum maupun sudah dibeli.
+            Jika user ingin menghapus beberapa barang yang namanya sama, atau jawaban klarifikasi menyebut "dua-duanya"/"semua"/"semuanya", gunakan action delete dengan targetName yang dibahas dan allMatches true.
             Jika user menyebut jumlah, baik angka maupun kata (satu, dua, setengah, dst.), isi quantity. Jangan biarkan quantity null untuk permintaan tambah yang menyebut jumlah.
             Jika transkrip hanya berisi jumlah tanpa nama barang, gunakan update untuk barang terakhir dengan quantity tersebut.
             Jika target ambigu atau maksud tidak pasti, keluarkan type clarification dan jangan buat aksi.
@@ -66,7 +71,8 @@ class CodingPortalClient(
         val userPrompt = buildString {
             append("Transkrip: ").append(transcript).append('\n')
             append("Barang saat ini: ").append(itemNames.joinToString(", ").ifEmpty { "kosong" }).append('\n')
-            append("Barang terakhir yang dibahas: ").append(lastAffectedName ?: "tidak ada")
+            append("Barang terakhir yang dibahas: ").append(lastAffectedName ?: "tidak ada").append('\n')
+            append("Pertanyaan klarifikasi sebelumnya: ").append(previousClarification ?: "tidak ada")
         }
         val payload = buildJsonObject {
             put("model", MODEL_ID)
@@ -216,7 +222,7 @@ class CodingPortalClient(
                 "type":"object",
                 "additionalProperties":false,
                 "properties":{
-                  "type":{"type":"string","enum":["add","read","update","delete"]},
+                  "type":{"type":"string","enum":["add","read","search","update","delete"]},
                   "items":{
                     "type":"array",
                     "items":{
@@ -234,9 +240,10 @@ class CodingPortalClient(
                   "newName":{"type":["string","null"]},
                   "quantity":{"type":["number","null"]},
                   "unit":{"type":["string","null"]},
-                  "isBought":{"type":["boolean","null"]}
+                  "isBought":{"type":["boolean","null"]},
+                  "allMatches":{"type":["boolean","null"]}
                 },
-                "required":["type","items","targetName","newName","quantity","unit","isBought"]
+                "required":["type","items","targetName","newName","quantity","unit","isBought","allMatches"]
               }
             },
             "clarification":{"type":["string","null"]}

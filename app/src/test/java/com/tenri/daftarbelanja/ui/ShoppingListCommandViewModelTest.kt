@@ -94,6 +94,79 @@ class ShoppingListCommandViewModelTest {
 
 
     @Test
+    fun deleteItemRemovesItemFromRepository() = runTest(dispatcher) {
+        val repository = FakeRepository().apply { seed(item(id = 1, name = "jeruk")) }
+        val viewModel = ShoppingListViewModel(
+            repository = repository,
+            apiKeyStore = FakeKeyStore(),
+            nluEngine = FakeNluEngine(ParsedNlu.Unknown),
+        )
+
+        viewModel.deleteItem(repository.items.value.single())
+        advanceUntilIdle()
+
+        assertTrue(repository.items.value.isEmpty())
+    }
+
+    @Test
+    fun addItemManuallyInsertsItem() = runTest(dispatcher) {
+        val repository = FakeRepository()
+        val viewModel = ShoppingListViewModel(
+            repository = repository,
+            apiKeyStore = FakeKeyStore(),
+            nluEngine = FakeNluEngine(ParsedNlu.Unknown),
+        )
+
+        viewModel.addItem("jeruk", 2.0, "kg")
+        advanceUntilIdle()
+
+        val added = repository.items.value.single()
+        assertEquals("jeruk", added.name)
+        assertEquals(2.0, added.quantity)
+        assertEquals("kg", added.unit)
+    }
+
+    @Test
+    fun editItemManuallyUpdatesItem() = runTest(dispatcher) {
+        val repository = FakeRepository().apply { seed(item(id = 1, name = "jeruk")) }
+        val viewModel = ShoppingListViewModel(
+            repository = repository,
+            apiKeyStore = FakeKeyStore(),
+            nluEngine = FakeNluEngine(ParsedNlu.Unknown),
+        )
+
+        viewModel.editItem(repository.items.value.single(), "jeruk bali", 3.0, "kg")
+        advanceUntilIdle()
+
+        val edited = repository.items.value.single()
+        assertEquals("jeruk bali", edited.name)
+        assertEquals(3.0, edited.quantity)
+        assertEquals("kg", edited.unit)
+    }
+
+    @Test
+    fun followUpCommandReceivesPreviousClarification() = runTest(dispatcher) {
+        val repository = FakeRepository().apply { seed(item(id = 1, name = "jeruk")) }
+        val engine = SequencedNluEngine(
+            ParsedNlu.Clarification("Barang mana yang dimaksud?"),
+            ParsedNlu.Actions(listOf(ShoppingAction.Search("jeruk"))),
+        )
+        val viewModel = ShoppingListViewModel(
+            repository = repository,
+            apiKeyStore = FakeKeyStore(),
+            nluEngine = engine,
+        )
+
+        viewModel.processTextCommand("hapus jeruk")
+        advanceUntilIdle()
+        viewModel.processTextCommand("jeruk")
+        advanceUntilIdle()
+
+        assertEquals("Barang mana yang dimaksud?", engine.lastPreviousClarification)
+        assertEquals("Jeruk belum dibeli.", viewModel.commandState.value.message)
+    }
+
+    @Test
     fun commandWithoutCodingPortalKeyShowsProviderMessage() = runTest(dispatcher) {
         val viewModel = ShoppingListViewModel(
             repository = FakeRepository(),
@@ -137,9 +210,26 @@ class ShoppingListCommandViewModelTest {
             transcript: String,
             itemNames: List<String>,
             lastAffectedName: String?,
+            previousClarification: String?,
         ): NluInference {
             lastItemNames = itemNames
             return NluInference(result, 10)
+        }
+    }
+
+    private class SequencedNluEngine(vararg results: ParsedNlu) : NluEngine {
+        private val pending = results.toMutableList()
+        var lastPreviousClarification: String? = null
+            private set
+
+        override suspend fun parseCommand(
+            transcript: String,
+            itemNames: List<String>,
+            lastAffectedName: String?,
+            previousClarification: String?,
+        ): NluInference {
+            lastPreviousClarification = previousClarification
+            return NluInference(pending.removeAt(0), 10)
         }
     }
 
@@ -159,6 +249,7 @@ class ShoppingListCommandViewModelTest {
             transcript: String,
             itemNames: List<String>,
             lastAffectedName: String?,
+            previousClarification: String?,
         ): NluInference = NluInference(result, 10)
     }
 
@@ -185,7 +276,17 @@ class ShoppingListCommandViewModelTest {
             return item
         }
 
-        override suspend fun updateItem(item: ShoppingItemEntity): Boolean = true
-        override suspend fun deleteItem(id: Long): Boolean = true
+        override suspend fun updateItem(item: ShoppingItemEntity): Boolean {
+            val index = items.value.indexOfFirst { it.id == item.id }
+            if (index == -1) return false
+            items.value = items.value.toMutableList().also { it[index] = item }
+            return true
+        }
+
+        override suspend fun deleteItem(id: Long): Boolean {
+            val before = items.value.size
+            items.value = items.value.filterNot { it.id == id }
+            return before != items.value.size
+        }
     }
 }

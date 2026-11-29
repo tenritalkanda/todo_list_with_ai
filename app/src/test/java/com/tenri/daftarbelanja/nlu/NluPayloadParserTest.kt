@@ -92,6 +92,44 @@ class NluPayloadParserTest {
     }
 
     @Test
+    fun parsesDeleteAllMatches() {
+        val payload = """
+            {
+              "type": "actions",
+              "actions": [
+                {
+                  "type": "delete",
+                  "items": [],
+                  "targetName": "jeruk",
+                  "newName": null,
+                  "quantity": null,
+                  "unit": null,
+                  "isBought": null,
+                  "allMatches": true
+                }
+              ],
+              "clarification": null
+            }
+        """.trimIndent()
+
+        val delete = ((parseNluPayload(payload) as ParsedNlu.Actions).actions.single() as ShoppingAction.Delete)
+
+        assertEquals("jeruk", delete.targetName)
+        assertTrue(delete.allMatches)
+    }
+
+    @Test
+    fun parsesSearchAction() {
+        val payload = """
+            {"type":"actions","actions":[{"type":"search","items":[],"targetName":"jeruk","newName":null,"quantity":null,"unit":null,"isBought":null,"allMatches":null}],"clarification":null}
+        """.trimIndent()
+
+        val search = ((parseNluPayload(payload) as ParsedNlu.Actions).actions.single() as ShoppingAction.Search)
+
+        assertEquals("jeruk", search.targetName)
+    }
+
+    @Test
     fun unknownPayloadBecomesUnknown() {
         val result = parseNluPayload("""{"type":"unknown","actions":[],"clarification":null}""")
 

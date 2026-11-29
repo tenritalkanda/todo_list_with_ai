@@ -22,7 +22,12 @@ sealed interface ShoppingAction {
         val isBought: Boolean? = null,
     ) : ShoppingAction
 
-    data class Delete(val targetName: String? = null) : ShoppingAction
+    data class Delete(
+        val targetName: String? = null,
+        val allMatches: Boolean = false,
+    ) : ShoppingAction
+
+    data class Search(val targetName: String? = null) : ShoppingAction
 
     data object Read : ShoppingAction
 }
@@ -75,6 +80,12 @@ class ShoppingCommandExecutor(
                     if (result !is CommandResult.Success) return result
                     messages += result.message
                     lastAffected = null
+                }
+
+                is ShoppingAction.Search -> {
+                    val result = searchItems(action.targetName)
+                    if (result !is CommandResult.Success) return result
+                    messages += result.message
                 }
             }
         }
@@ -172,6 +183,25 @@ class ShoppingCommandExecutor(
         action: ShoppingAction.Delete,
         lastAffectedName: String?,
     ): CommandResult {
+        val targetName = action.targetName?.takeIf { it.isNotBlank() } ?: lastAffectedName
+        if (action.allMatches) {
+            val matches = targetName?.let { findMatchingItems(it) }.orEmpty()
+            if (matches.isEmpty()) {
+                return CommandResult.Clarification(
+                    targetName?.let { "$it tidak ditemukan di daftar belanja." } ?: "Barang mana yang mau dihapus?",
+                )
+            }
+            val deleted = matches.count { repository.deleteItem(it.id) }
+            if (deleted == 0) return CommandResult.Failure("${matches.first().name} gagal dihapus.")
+            val names = matches.map { it.name.sentenceCase() }.distinct()
+            val message = if (deleted == 1) {
+                "${matches.first().name.sentenceCase()} dihapus."
+            } else {
+                "$deleted barang dihapus: ${names.joinToString(", ")}."
+            }
+            return CommandResult.Success(message, null)
+        }
+
         val item = resolveItem(action.targetName, lastAffectedName)
             ?: return targetNotFoundOrUnclear(action.targetName, lastAffectedName, "dihapus")
 
@@ -180,6 +210,39 @@ class ShoppingCommandExecutor(
         } else {
             CommandResult.Failure("${item.name} tidak ditemukan di daftar.")
         }
+    }
+
+    private suspend fun searchItems(targetName: String?): CommandResult {
+        if (targetName.isNullOrBlank()) {
+            return CommandResult.Clarification("Barang apa yang mau dicari?")
+        }
+        val matches = findMatchingItems(targetName)
+        if (matches.isEmpty()) {
+            return CommandResult.Success("$targetName tidak ada di daftar belanja.", null)
+        }
+        val details = matches.joinToString("; ") { item ->
+            val quantityText = formatItemQuantity(item.quantity, item.unit)
+            val status = if (item.isBought) "sudah dibeli" else "belum dibeli"
+            listOfNotNull(item.name.sentenceCase(), quantityText, status).joinToString(" ")
+        }
+        val message = if (matches.size == 1) {
+            "$details."
+        } else {
+            "Ada ${matches.size} barang cocok: $details."
+        }
+        return CommandResult.Success(message, null)
+    }
+
+    private suspend fun findMatchingItems(targetName: String): List<ShoppingItemEntity> {
+        val normalizedTarget = normalizeItemName(targetName)
+        val allItems = repository.getItems()
+        val exact = allItems.filter { it.normalizedName == normalizedTarget }
+        val matches = exact.ifEmpty {
+            allItems.filter {
+                it.normalizedName.contains(normalizedTarget) || normalizedTarget.contains(it.normalizedName)
+            }
+        }
+        return matches.sortedBy { it.isBought }
     }
 
     private suspend fun readList(): String {
