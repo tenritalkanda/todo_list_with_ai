@@ -23,6 +23,46 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+## Installing on the physical phone: debug vs release
+
+The user's phone is `30261039` (23049PCD8G, Android 15, 120 Hz). Ask which
+mode before installing — they are for different purposes:
+
+- **debug** — `./gradlew installDebug`. Use while developing or hunting a bug:
+  debuggable (`run-as` can inspect `databases/`, debugger attachable), faster
+  builds. Warning: **first scroll after every cold start lags ~3 s in debug
+  builds** — ART JIT-compiles the scroll/compose/animation code paths on first
+  use. This is inherent to debuggable apps, NOT a code problem. Never judge or
+  "fix" UI performance from a debug build; measure on release instead.
+- **release** — the daily-use build. R8 + AOT baseline profiles make even the
+  first scroll smooth (measured 2026-11-29: 118 ms → 7 ms median frame time on
+  first scroll after cold start, same device). The project has no signingConfig,
+  so sign manually with the debug keystore — same signature as debug builds,
+  so `install -r` upgrades in place without wiping data:
+
+```bash
+./gradlew assembleRelease
+ZIPALIGN=$(ls $SDK/build-tools/*/zipalign | sort -V | tail -1)
+APKSIGNER=$(ls $SDK/build-tools/*/apksigner | sort -V | tail -1)
+"$ZIPALIGN" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk /tmp/app-release-aligned.apk
+"$APKSIGNER" sign --ks ~/.android/debug.keystore --ks-pass pass:android \
+  --key-pass pass:android --out /tmp/app-release-signed.apk /tmp/app-release-aligned.apk
+adb -s 30261039 install -r /tmp/app-release-signed.apk
+```
+
+Rules of the road:
+
+- Always `install -r`, never uninstall — switching modes keeps the sqlite data
+  as long as the signature matches.
+- Everything is currently signed with the **debug keystore**. If a proper
+  upload key is introduced later (e.g. for Play Store), builds signed with it
+  cannot upgrade over debug-key installs — plan backup/restore of user data
+  before switching keys.
+- Release installs are not debuggable: `run-as` stops working. To inspect the
+  db again, reinstall the debug build (`install -r`, data preserved).
+- To measure scroll/render performance: `dumpsys gfxinfo com.tenri.daftarbelanja reset`,
+  perform swipes via `input swipe`, then read `dumpsys gfxinfo com.tenri.daftarbelanja framestats`.
+
 ## Emulator: always windowed
 
 **Never boot with `-no-window`.** The user watches the device window live and
