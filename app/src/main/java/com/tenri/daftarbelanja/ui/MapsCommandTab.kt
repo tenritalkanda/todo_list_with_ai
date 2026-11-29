@@ -60,25 +60,25 @@ internal fun MapsCommandTab(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Ucapkan atau ketik perintah. Google Maps terbuka dengan rute lengkap warna kemacetan atau hasil terdekat.",
+                text = "Ucapkan atau ketik nama tempat. Untuk rute, cukup mulai dengan \"ke\" atau \"arahkan ke\".",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(24.dp))
             ExampleCommandChip(
-                text = "Arahkan ke Monas",
-                onClick = { fieldState.edit { replace(0, length, "Arahkan ke Monas") } },
+                text = "Ke Monas",
+                onClick = { fieldState.edit { replace(0, length, "Ke Monas") } },
             )
             Spacer(Modifier.height(8.dp))
             ExampleCommandChip(
-                text = "Cari spbu terdekat",
-                onClick = { fieldState.edit { replace(0, length, "Cari spbu terdekat") } },
+                text = "SPBU terdekat",
+                onClick = { fieldState.edit { replace(0, length, "SPBU terdekat") } },
             )
             Spacer(Modifier.height(8.dp))
             ExampleCommandChip(
-                text = "Cari apotek yang buka sekarang",
-                onClick = { fieldState.edit { replace(0, length, "Cari apotek yang buka sekarang") } },
+                text = "Apotek yang buka sekarang",
+                onClick = { fieldState.edit { replace(0, length, "Apotek yang buka sekarang") } },
             )
         }
 
@@ -99,7 +99,7 @@ internal fun MapsCommandTab(
                     enabled = enabled,
                     onSubmit = onCommand,
                     modifier = Modifier.weight(1f),
-                    placeholder = "Arahkan ke… atau cari … terdekat",
+                    placeholder = "Tempat atau tujuan…",
                 )
                 Spacer(Modifier.width(10.dp))
                 VoiceInputButton(

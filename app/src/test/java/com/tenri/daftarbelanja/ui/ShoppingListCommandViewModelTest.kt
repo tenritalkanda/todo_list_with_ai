@@ -202,7 +202,7 @@ class ShoppingListCommandViewModelTest {
     }
 
     @Test
-    fun mapsTabRejectsNonMapsCommandWithoutCallingEngine() = runTest(dispatcher) {
+    fun mapsTabFallsBackToSearchForNonEmptyInputWithoutCallingEngine() = runTest(dispatcher) {
         val engine = RecordingNluEngine(ParsedNlu.Unknown)
         val viewModel = ShoppingListViewModel(
             repository = FakeRepository(),
@@ -214,9 +214,26 @@ class ShoppingListCommandViewModelTest {
         advanceUntilIdle()
 
         val state = viewModel.commandState.value
-        assertNull(state.mapsUrl)
-        assertTrue(state.isClarification)
+        assertEquals("https://www.google.com/maps/search/?api=1&query=tambah+beras+2+kg", state.mapsUrl)
+        assertEquals("Mencari \"tambah beras 2 kg\" di Google Maps.", state.message)
+        assertFalse(state.isClarification)
         assertNull(engine.lastItemNames)
+    }
+
+    @Test
+    fun mapsTabFallbackCleansOpenNowQualifier() = runTest(dispatcher) {
+        val viewModel = ShoppingListViewModel(
+            repository = FakeRepository(),
+            apiKeyStore = FakeKeyStore(),
+            nluEngine = FakeNluEngine(ParsedNlu.Unknown),
+        )
+
+        viewModel.processMapsCommand("apotek yang buka sekarang")
+        advanceUntilIdle()
+
+        val state = viewModel.commandState.value
+        assertEquals("https://www.google.com/maps/search/?api=1&query=apotek", state.mapsUrl)
+        assertEquals("Mencari \"apotek\" di Google Maps. Filter \"Buka sekarang\" perlu di-tap di Maps.", state.message)
     }
 
     @Test

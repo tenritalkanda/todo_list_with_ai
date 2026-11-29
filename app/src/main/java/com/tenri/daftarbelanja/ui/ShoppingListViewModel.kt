@@ -402,20 +402,12 @@ class ShoppingListViewModel(
     fun processMapsCommand(rawText: String) {
         val transcript = rawText.trim()
         if (transcript.isEmpty()) return
-        val maps = MapsCommandParser.parse(transcript)
-        _commandState.value = if (maps != null) {
-            CommandUiState(
-                transcript = transcript,
-                message = maps.feedbackMessage(),
-                mapsUrl = maps.url(),
-            )
-        } else {
-            CommandUiState(
-                transcript = transcript,
-                message = "Itu bukan perintah Maps. Coba \"arahkan ke …\" atau \"cari … terdekat\".",
-                isClarification = true,
-            )
-        }
+        val maps = MapsCommandParser.parseWithSearchFallback(transcript) ?: return
+        _commandState.value = CommandUiState(
+            transcript = transcript,
+            message = maps.feedbackMessage(),
+            mapsUrl = maps.url(),
+        )
     }
 
     fun consumeMapsRequest() {
