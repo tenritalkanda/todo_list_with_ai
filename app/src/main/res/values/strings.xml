@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Daftar Belanja</string>
-    <string name="widget_quick_mic_label">Perintah suara</string>
-    <string name="widget_quick_mic_description">Mulai perintah suara dengan sekali ketuk</string>
-    <string name="widget_quick_mic_content_description">Mulai perintah suara</string>
+    <string name="widget_quick_mic_label">Aksi cepat belanja</string>
+    <string name="widget_quick_mic_description">Suara belanja, cari tempat di Maps, atau tanya AI langsung dari home screen</string>
+    <string name="widget_action_ask">Ask Anything</string>
+    <string name="widget_action_ask_description">Tanya AI apa saja</string>
+    <string name="widget_action_search_map">Search Map</string>
+    <string name="widget_action_search_map_description">Cari tempat di Maps</string>
+    <string name="widget_action_voice_shopping">Voice Belanja</string>
+    <string name="widget_action_voice_shopping_description">Mulai belanja dengan suara</string>
 </resources>

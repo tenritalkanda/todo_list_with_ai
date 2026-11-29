@@ -90,8 +90,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -122,8 +125,10 @@ private const val TAB_MAPS = 1
 @Composable
 fun ShoppingListScreen(
     viewModel: ShoppingListViewModel,
-    startVoiceSignal: Int = 0,
-    onVoiceStartConsumed: () -> Unit = {},
+    voiceShoppingSignal: Int = 0,
+    openMapsSignal: Int = 0,
+    askAnythingSignal: Int = 0,
+    onWidgetSignalConsumed: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val apiKeyConfigured by viewModel.apiKeyConfigured.collectAsStateWithLifecycle()
@@ -134,9 +139,7 @@ fun ShoppingListScreen(
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val receiptHistory by viewModel.receiptHistory.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var selectedTab by rememberSaveable {
-        mutableIntStateOf(if (startVoiceSignal > 0) TAB_MAPS else TAB_SHOPPING)
-    }
+    var selectedTab by rememberSaveable { mutableIntStateOf(TAB_SHOPPING) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showReceiptHistory by rememberSaveable { mutableStateOf(false) }
     var isVoiceCapturing by remember { mutableStateOf(false) }
@@ -150,8 +153,15 @@ fun ShoppingListScreen(
     val boughtItems = remember(state.items) { state.items.filter { it.isBought } }
     val inputEnabled = apiKeyConfigured && !commandState.isProcessing && !isVoiceCapturing
 
-    LaunchedEffect(startVoiceSignal) {
-        if (startVoiceSignal > 0) selectedTab = TAB_MAPS
+    LaunchedEffect(voiceShoppingSignal, askAnythingSignal) {
+        if (voiceShoppingSignal > 0 || askAnythingSignal > 0) selectedTab = TAB_SHOPPING
+    }
+
+    LaunchedEffect(openMapsSignal) {
+        if (openMapsSignal > 0) {
+            selectedTab = TAB_MAPS
+            onWidgetSignalConsumed()
+        }
     }
 
     LaunchedEffect(commandState.mapsUrl) {
@@ -170,8 +180,6 @@ fun ShoppingListScreen(
     ) {
         ScreenHeader(
             tab = selectedTab,
-            totalItems = state.items.size,
-            boughtItems = boughtItems.size,
             themeMode = themeMode,
             onThemeModeSelected = viewModel::setThemeMode,
             onAddItem = { editorTarget = ItemEditorTarget.Add },
@@ -201,8 +209,7 @@ fun ShoppingListScreen(
                 onDismissFeedback = viewModel::dismissCommandMessage,
                 onCommand = viewModel::processMapsCommand,
                 onCaptureStateChanged = { isVoiceCapturing = it },
-                startVoiceSignal = startVoiceSignal,
-                onVoiceStartConsumed = onVoiceStartConsumed,
+                isVoiceCapturing = isVoiceCapturing,
                 modifier = Modifier.weight(1f),
             )
 
@@ -243,6 +250,9 @@ fun ShoppingListScreen(
                     isVoiceCapturing = isVoiceCapturing,
                     enabled = inputEnabled,
                     fieldState = commandFieldState,
+                    voiceStartSignal = voiceShoppingSignal,
+                    focusSignal = askAnythingSignal,
+                    onSignalConsumed = onWidgetSignalConsumed,
                     onSubmit = { viewModel.processTextCommand(it) },
                     onDismissFeedback = viewModel::dismissCommandMessage,
                     onVoiceCaptureChanged = { isVoiceCapturing = it },
@@ -296,8 +306,6 @@ fun ShoppingListScreen(
 @Composable
 private fun ScreenHeader(
     tab: Int,
-    totalItems: Int,
-    boughtItems: Int,
     themeMode: ThemeMode,
     onThemeModeSelected: (ThemeMode) -> Unit,
     onAddItem: () -> Unit,
@@ -308,22 +316,15 @@ private fun ScreenHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+            .padding(start = 20.dp, end = 12.dp, top = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isShoppingTab) "RENCANA BELANJA" else "GOOGLE MAPS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = if (isShoppingTab) "Daftar Belanja" else "Cari di Maps",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-            }
+            Text(
+                text = if (isShoppingTab) "Daftar Belanja" else "Cari di Maps",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
             if (isShoppingTab) {
                 FilledTonalIconButton(
                     onClick = onAddItem,
@@ -357,11 +358,6 @@ private fun ScreenHeader(
                     modifier = Modifier.size(22.dp),
                 )
             }
-        }
-
-        if (isShoppingTab && totalItems > 0) {
-            Spacer(Modifier.height(18.dp))
-            ProgressCard(bought = boughtItems, total = totalItems)
         }
     }
 }
@@ -625,9 +621,12 @@ private fun ShoppingItems(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        item(key = "progress") {
+            ProgressCard(bought = boughtItems.size, total = pendingItems.size + boughtItems.size)
+        }
         if (pendingItems.isNotEmpty()) {
             item(key = "pending-header") {
                 SectionHeader(title = "Belum dibeli", count = pendingItems.size)
@@ -662,7 +661,7 @@ private fun SectionHeader(title: String, count: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 2.dp, top = 14.dp, bottom = 2.dp),
+            .padding(start = 2.dp, top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -734,7 +733,7 @@ private fun ShoppingItemRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 64.dp)
+                    .heightIn(min = 56.dp)
                     .combinedClickable(
                         role = Role.Checkbox,
                         onClick = { onBoughtChanged(!checked) },
@@ -973,6 +972,9 @@ private fun CommandDock(
     isVoiceCapturing: Boolean,
     enabled: Boolean,
     fieldState: TextFieldState,
+    voiceStartSignal: Int,
+    focusSignal: Int,
+    onSignalConsumed: () -> Unit,
     onSubmit: (String) -> Unit,
     onDismissFeedback: () -> Unit,
     onVoiceCaptureChanged: (Boolean) -> Unit,
@@ -981,6 +983,8 @@ private fun CommandDock(
     onOpenReceiptHistory: () -> Unit,
     onTranscript: (String, Long, String) -> Unit,
 ) {
+    var voiceCommitted by remember { mutableStateOf("") }
+    var voicePartial by remember { mutableStateOf("") }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
@@ -1005,12 +1009,25 @@ private fun CommandDock(
                         )
                     }
                 }
+                AnimatedVisibility(
+                    visible = isVoiceCapturing,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    VoiceTranscriptPanel(
+                        committed = voiceCommitted,
+                        partial = voicePartial,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CommandField(
                         fieldState = fieldState,
                         enabled = enabled,
                         onSubmit = onSubmit,
                         modifier = Modifier.weight(1f),
+                        focusSignal = focusSignal,
+                        onFocusSignalConsumed = onSignalConsumed,
                     )
                     Spacer(Modifier.width(10.dp))
                     ReceiptScanButton(
@@ -1024,23 +1041,37 @@ private fun CommandDock(
                     VoiceInputButton(
                         enabled = enabled,
                         isProcessing = commandState.isProcessing,
+                        startVoiceSignal = voiceStartSignal,
+                        onVoiceStartConsumed = onSignalConsumed,
                         onTranscript = onTranscript,
                         onCaptureStateChanged = onVoiceCaptureChanged,
+                        onLiveTextChanged = { committed, partial ->
+                            voiceCommitted = committed
+                            voicePartial = partial
+                        },
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = when {
-                        isVoiceCapturing -> "Merekam… ketuk tombol untuk berhenti"
-                        commandState.isProcessing -> "Memproses perintah…"
-                        !apiKeyConfigured -> "Atur API key untuk mulai menggunakan perintah suara"
-                        else -> "Ketuk mikrofon, scan struk, atau tekan lama kartu untuk edit"
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+                val statusHint = when {
+                    isVoiceCapturing -> "Mendengarkan… ketuk stop untuk langsung kirim"
+                    commandState.isProcessing -> "Memproses perintah…"
+                    !apiKeyConfigured -> "Atur API key untuk mulai menggunakan perintah suara"
+                    else -> null
+                }
+                AnimatedVisibility(
+                    visible = statusHint != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Text(
+                        text = statusHint.orEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
@@ -1055,11 +1086,12 @@ private fun MapsCommandTab(
     onDismissFeedback: () -> Unit,
     onCommand: (String) -> Unit,
     onCaptureStateChanged: (Boolean) -> Unit,
-    startVoiceSignal: Int,
-    onVoiceStartConsumed: () -> Unit,
+    isVoiceCapturing: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val fieldState = rememberTextFieldState()
+    var voiceCommitted by remember { mutableStateOf("") }
+    var voicePartial by remember { mutableStateOf("") }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -1135,6 +1167,17 @@ private fun MapsCommandTab(
                     )
                 }
             }
+            AnimatedVisibility(
+                visible = isVoiceCapturing,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                VoiceTranscriptPanel(
+                    committed = voiceCommitted,
+                    partial = voicePartial,
+                    modifier = Modifier.padding(bottom = 10.dp),
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CommandField(
                     fieldState = fieldState,
@@ -1147,10 +1190,12 @@ private fun MapsCommandTab(
                 VoiceInputButton(
                     enabled = enabled,
                     isProcessing = isProcessing,
-                    startVoiceSignal = startVoiceSignal,
-                    onVoiceStartConsumed = onVoiceStartConsumed,
                     onTranscript = { transcript, _, _ -> onCommand(transcript) },
                     onCaptureStateChanged = onCaptureStateChanged,
+                    onLiveTextChanged = { committed, partial ->
+                        voiceCommitted = committed
+                        voicePartial = partial
+                    },
                 )
             }
         }
@@ -1220,7 +1265,19 @@ private fun CommandField(
     onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String = "Ketik perintah…",
+    focusSignal: Int = 0,
+    onFocusSignalConsumed: () -> Unit = {},
 ) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(focusSignal) {
+        if (focusSignal <= 0) return@LaunchedEffect
+        focusRequester.requestFocus()
+        keyboard?.show()
+        onFocusSignalConsumed()
+    }
+
     fun submit() {
         val command = fieldState.text.toString().trim()
         if (command.isEmpty()) return
@@ -1230,7 +1287,7 @@ private fun CommandField(
 
     TextField(
         state = fieldState,
-        modifier = modifier,
+        modifier = modifier.focusRequester(focusRequester),
         enabled = enabled,
         placeholder = {
             Text(

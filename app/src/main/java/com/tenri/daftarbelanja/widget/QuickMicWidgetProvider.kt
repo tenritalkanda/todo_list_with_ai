@@ -13,23 +13,40 @@ class QuickMicWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         appWidgetIds.forEach { appWidgetId ->
             val views = RemoteViews(context.packageName, R.layout.widget_quick_mic).apply {
-                setOnClickPendingIntent(R.id.widget_mic_button, quickVoiceIntent(context))
+                setOnClickPendingIntent(
+                    R.id.widget_ask_button,
+                    launchIntent(context, ACTION_ASK_ANYTHING, REQUEST_ASK),
+                )
+                setOnClickPendingIntent(
+                    R.id.widget_map_button,
+                    launchIntent(context, ACTION_SEARCH_MAP, REQUEST_MAP),
+                )
+                setOnClickPendingIntent(
+                    R.id.widget_voice_button,
+                    launchIntent(context, ACTION_VOICE_SHOPPING, REQUEST_VOICE),
+                )
             }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
     }
 
-    private fun quickVoiceIntent(context: Context): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).setAction(ACTION_QUICK_VOICE)
+    private fun launchIntent(context: Context, action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).setAction(action)
         return PendingIntent.getActivity(
             context,
-            0,
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 
     companion object {
-        const val ACTION_QUICK_VOICE = "com.tenri.daftarbelanja.action.QUICK_VOICE"
+        const val ACTION_VOICE_SHOPPING = "com.tenri.daftarbelanja.action.VOICE_SHOPPING"
+        const val ACTION_SEARCH_MAP = "com.tenri.daftarbelanja.action.SEARCH_MAP"
+        const val ACTION_ASK_ANYTHING = "com.tenri.daftarbelanja.action.ASK_ANYTHING"
+
+        private const val REQUEST_ASK = 1
+        private const val REQUEST_MAP = 2
+        private const val REQUEST_VOICE = 3
     }
 }

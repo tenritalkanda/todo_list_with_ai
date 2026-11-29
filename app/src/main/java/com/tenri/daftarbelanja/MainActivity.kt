@@ -18,7 +18,9 @@ import com.tenri.daftarbelanja.ui.ShoppingListViewModel
 import com.tenri.daftarbelanja.widget.QuickMicWidgetProvider
 
 class MainActivity : ComponentActivity() {
-    private val quickVoiceSignal = mutableIntStateOf(0)
+    private val voiceShoppingSignal = mutableIntStateOf(0)
+    private val openMapsSignal = mutableIntStateOf(0)
+    private val askAnythingSignal = mutableIntStateOf(0)
 
     private val viewModel: ShoppingListViewModel by viewModels {
         val app = application as ShoppingApplication
@@ -40,15 +42,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleQuickVoiceIntent(intent)
+        if (savedInstanceState == null) handleWidgetIntent(intent)
         enableEdgeToEdge()
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             DaftarBelanjaTheme(themeMode = themeMode) {
                 ShoppingListScreen(
                     viewModel = viewModel,
-                    startVoiceSignal = quickVoiceSignal.intValue,
-                    onVoiceStartConsumed = { quickVoiceSignal.intValue = 0 },
+                    voiceShoppingSignal = voiceShoppingSignal.intValue,
+                    openMapsSignal = openMapsSignal.intValue,
+                    askAnythingSignal = askAnythingSignal.intValue,
+                    onWidgetSignalConsumed = {
+                        voiceShoppingSignal.intValue = 0
+                        openMapsSignal.intValue = 0
+                        askAnythingSignal.intValue = 0
+                    },
                 )
             }
         }
@@ -57,12 +65,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleQuickVoiceIntent(intent)
+        handleWidgetIntent(intent)
     }
 
-    private fun handleQuickVoiceIntent(intent: Intent?) {
-        if (intent?.action == QuickMicWidgetProvider.ACTION_QUICK_VOICE) {
-            quickVoiceSignal.intValue += 1
+    private fun handleWidgetIntent(intent: Intent?) {
+        when (intent?.action) {
+            QuickMicWidgetProvider.ACTION_VOICE_SHOPPING -> voiceShoppingSignal.intValue += 1
+            QuickMicWidgetProvider.ACTION_SEARCH_MAP -> openMapsSignal.intValue += 1
+            QuickMicWidgetProvider.ACTION_ASK_ANYTHING -> askAnythingSignal.intValue += 1
         }
     }
 }
