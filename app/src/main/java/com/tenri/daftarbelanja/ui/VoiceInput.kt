@@ -11,12 +11,25 @@ import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -24,8 +37,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 
@@ -90,52 +107,98 @@ fun VoiceInputButton(
         }
     }
 
-    FilledIconButton(
-        onClick = {
-            if (isCapturing) {
-                stopCapture()
-            } else if (hasAudioPermission(context)) {
-                startCapture()
-            } else {
-                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 700f),
+        label = "voice-press",
+    )
+    val buttonEnabled = !isProcessing && (enabled || isCapturing)
+    val containerColor = when {
+        !buttonEnabled -> MaterialTheme.colorScheme.surfaceVariant
+        isCapturing -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val contentColor = when {
+        !buttonEnabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+        isCapturing -> MaterialTheme.colorScheme.onSecondary
+        else -> MaterialTheme.colorScheme.onPrimary
+    }
+
+    Box(modifier = Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+        if (isCapturing) {
+            val transition = rememberInfiniteTransition(label = "voice-pulse")
+            val ringScale by transition.animateFloat(
+                initialValue = 1f,
+                targetValue = 1.12f,
+                animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Restart),
+                label = "voice-ring-scale",
+            )
+            val ringAlpha by transition.animateFloat(
+                initialValue = 0.5f,
+                targetValue = 0f,
+                animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Restart),
+                label = "voice-ring-alpha",
+            )
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .graphicsLayer {
+                        scaleX = ringScale
+                        scaleY = ringScale
+                        alpha = ringAlpha
+                    }
+                    .border(2.dp, MaterialTheme.colorScheme.secondary, CircleShape),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(CircleShape)
+                .background(containerColor)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(color = contentColor),
+                    enabled = buttonEnabled,
+                    role = Role.Button,
+                    onClick = {
+                        if (isCapturing) {
+                            stopCapture()
+                        } else if (hasAudioPermission(context)) {
+                            startCapture()
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                isProcessing -> CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    strokeWidth = 2.5.dp,
+                )
+
+                isCapturing -> Icon(
+                    imageVector = AppIcons.Stop,
+                    contentDescription = "Hentikan rekaman",
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp),
+                )
+
+                else -> Icon(
+                    imageVector = AppIcons.Mic,
+                    contentDescription = "Mulai perintah suara",
+                    tint = contentColor,
+                    modifier = Modifier.size(26.dp),
+                )
             }
-        },
-        enabled = !isProcessing && (enabled || isCapturing),
-        modifier = Modifier.size(56.dp),
-        shape = androidx.compose.foundation.shape.CircleShape,
-        colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = if (isCapturing) {
-                MaterialTheme.colorScheme.secondary
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
-            contentColor = if (isCapturing) {
-                MaterialTheme.colorScheme.onSecondary
-            } else {
-                MaterialTheme.colorScheme.onPrimary
-            },
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-        ),
-    ) {
-        when {
-            isProcessing -> CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                strokeWidth = 2.5.dp,
-            )
-
-            isCapturing -> Icon(
-                imageVector = AppIcons.Stop,
-                contentDescription = "Hentikan rekaman",
-                modifier = Modifier.size(22.dp),
-            )
-
-            else -> Icon(
-                imageVector = AppIcons.Mic,
-                contentDescription = "Mulai perintah suara",
-                modifier = Modifier.size(26.dp),
-            )
         }
     }
 }

@@ -2,6 +2,7 @@ package com.tenri.daftarbelanja.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -76,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -220,7 +222,7 @@ private fun ScreenHeader(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Daftar Belanja",
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
             }
@@ -573,7 +575,7 @@ private fun ShoppingItemRow(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.medium,
         color = if (checked) {
             MaterialTheme.colorScheme.surfaceContainerLow
         } else {
@@ -624,6 +626,11 @@ private fun CheckIndicator(checked: Boolean) {
         animationSpec = tween(durationMillis = 200),
         label = "check-fill",
     )
+    val pop by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 520f),
+        label = "check-pop",
+    )
     val borderColor = if (checked) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -642,7 +649,7 @@ private fun CheckIndicator(checked: Boolean) {
             imageVector = Icons.Filled.Check,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = fillAlpha),
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(16.dp).scale(pop),
         )
     }
 }
