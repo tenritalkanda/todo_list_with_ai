@@ -20,7 +20,12 @@ data class ReceiptImageData(
  * Membaca foto struk untuk dikirim ke AI: koreksi rotasi EXIF (orientasi sering
  * cuma metadata), lalu kecilkan ke 1600px — megapixel besar cuma membengkakkan upload.
  */
-fun readReceiptImage(contentResolver: ContentResolver, uri: Uri): ReceiptImageData {
+fun readReceiptImage(
+    contentResolver: ContentResolver,
+    uri: Uri,
+    maxDimension: Int = RECEIPT_IMAGE_MAX_DIMENSION,
+    jpegQuality: Int = RECEIPT_IMAGE_JPEG_QUALITY,
+): ReceiptImageData {
     val orientation = contentResolver.openInputStream(uri)?.use { input ->
         runCatching {
             ExifInterface(input).getAttributeInt(
@@ -37,14 +42,14 @@ fun readReceiptImage(contentResolver: ContentResolver, uri: Uri): ReceiptImageDa
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Gambar tidak valid")
 
     var sampleSize = 1
-    while (max(bounds.outWidth, bounds.outHeight) / (sampleSize * 2) >= RECEIPT_IMAGE_MAX_DIMENSION) {
+    while (max(bounds.outWidth, bounds.outHeight) / (sampleSize * 2) >= maxDimension) {
         sampleSize *= 2
     }
     val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     val decoded = BitmapFactory.decodeByteArray(originalBytes, 0, originalBytes.size, decodeOptions)
         ?: throw IOException("Gambar tidak bisa didecode")
     val rotated = decoded.rotatedForExif(orientation)
-    val scale = min(1f, RECEIPT_IMAGE_MAX_DIMENSION.toFloat() / max(rotated.width, rotated.height).toFloat())
+    val scale = min(1f, maxDimension.toFloat() / max(rotated.width, rotated.height).toFloat())
     val outputBitmap = if (scale < 1f) {
         Bitmap.createScaledBitmap(
             rotated,
@@ -57,7 +62,7 @@ fun readReceiptImage(contentResolver: ContentResolver, uri: Uri): ReceiptImageDa
     }
 
     val output = ByteArrayOutputStream()
-    outputBitmap.compress(Bitmap.CompressFormat.JPEG, RECEIPT_IMAGE_JPEG_QUALITY, output)
+    outputBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, output)
     if (outputBitmap !== rotated) outputBitmap.recycle()
     if (rotated !== decoded) rotated.recycle()
     decoded.recycle()

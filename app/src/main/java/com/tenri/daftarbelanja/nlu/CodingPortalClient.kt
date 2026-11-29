@@ -28,6 +28,23 @@ data class NluInference(
     val totalTokens: Int?,
 )
 
+enum class TodoCommandLevel { LISTS, TASKS }
+
+interface TodoNluEngine {
+    suspend fun parseTodoCommand(
+        transcript: String,
+        entryNames: List<String>,
+        lastAffectedTitle: String?,
+        previousClarification: String? = null,
+        level: TodoCommandLevel,
+    ): TodoNluInference
+}
+
+data class TodoNluInference(
+    val parsed: ParsedTodoNlu,
+    val totalTokens: Int?,
+)
+
 interface ReceiptScanEngine {
     suspend fun scanReceipt(imageBytes: ByteArray, mimeType: String = "image/jpeg"): ReceiptScanInference
 }
@@ -45,7 +62,7 @@ class CodingPortalClient(
     private val apiKeyProvider: () -> String?,
     private val httpClient: OkHttpClient = OkHttpClient(),
     private val debugStore: AiDebugStore? = null,
-) : NluEngine, ReceiptScanEngine {
+) : NluEngine, ReceiptScanEngine, TodoNluEngine {
     override suspend fun parseCommand(
         transcript: String,
         itemNames: List<String>,
@@ -69,6 +86,7 @@ class CodingPortalClient(
             Jika transkrip hanya berisi jumlah tanpa nama barang, gunakan update untuk barang terakhir dengan quantity tersebut.
             Jika target ambigu atau maksud tidak pasti, keluarkan type clarification dan jangan buat aksi.
             Pesan clarification harus singkat, natural, dan bahasa Indonesia.
+            Jika transkrip jelas bukan tentang barang belanja — misalnya ide, rencana, atau tugas seperti "ingatkan aku nulis blog" — jangan buat aksi apa pun. Keluarkan type unknown dengan clarification singkat yang menyarankan membuka tab Tugas, mis. "Itu kayaknya tugas, bukan barang belanja. Buka tab Tugas dulu ya."
             JSON harus mengikuti schema ini:
             $COMMAND_SCHEMA
         """.trimIndent()
@@ -95,6 +113,63 @@ class CodingPortalClient(
 
         val (parsed, totalTokens) = executeChatCompletion(apiKey, payload.toString(), ::parseNluPayload)
         NluInference(parsed, totalTokens)
+    }
+
+    override suspend fun parseTodoCommand(
+        transcript: String,
+        entryNames: List<String>,
+        lastAffectedTitle: String?,
+        previousClarification: String?,
+        level: TodoCommandLevel,
+    ): TodoNluInference = withContext(Dispatchers.IO) {
+        val apiKey = apiKeyProvider() ?: throw IllegalStateException("API key belum diatur")
+        val contextWording = when (level) {
+            TodoCommandLevel.LISTS -> "daftar tugas (kumpulan tugas, bukan isi satu daftar)"
+            TodoCommandLevel.TASKS -> "tugas di dalam satu daftar"
+        }
+        val doneRule = when (level) {
+            TodoCommandLevel.LISTS -> "Daftar tugas tidak punya status selesai — abaikan isDone."
+            TodoCommandLevel.TASKS -> "Jika user menandai tugas selesai, gunakan update dengan isDone true. Jika user membatalkan status selesai, gunakan update dengan isDone false."
+        }
+        val systemPrompt = """
+            Kamu mengubah perintah bahasa Indonesia menjadi aksi untuk $contextWording.
+            Keluarkan hanya satu object JSON valid tanpa markdown, penjelasan, atau teks tambahan.
+            Aksi valid: add, read, search, update, delete.
+            Pahami bahasa informal dan sebutan tugas yang tidak persis sama dengan judulnya.
+            Jika perintah lanjutan tidak menyebut tugas, gunakan tugas terakhir bila jelas.
+            Jika ada pertanyaan klarifikasi sebelumnya dan transkrip sekarang menjawabnya (mis. "dua-duanya", "semua"), gunakan konteks itu untuk langsung membuat aksi. Jangan mengulang pertanyaan yang sama.
+            Entri di "Entri saat ini" yang sudah selesai ditandai "(sudah selesai)".
+            Jika user bertanya apakah suatu tugas sudah ada atau sudah selesai, gunakan action search dengan targetName judulnya. Jangan gunakan action read.
+            $doneRule
+            Jika user ingin menghapus beberapa entri yang judulnya sama, atau jawaban klarifikasi menyebut "dua-duanya"/"semua"/"semuanya", gunakan action delete dengan targetName yang dibahas dan allMatches true.
+            Jika target ambigu atau maksud tidak pasti, keluarkan type clarification dan jangan buat aksi.
+            Pesan clarification harus singkat, natural, dan bahasa Indonesia.
+            JSON harus mengikuti schema ini:
+            $TODO_COMMAND_SCHEMA
+        """.trimIndent()
+        val userPrompt = buildString {
+            append("Transkrip: ").append(transcript).append('\n')
+            append("Entri saat ini: ").append(entryNames.joinToString(", ").ifEmpty { "kosong" }).append('\n')
+            append("Entri terakhir yang dibahas: ").append(lastAffectedTitle ?: "tidak ada").append('\n')
+            append("Pertanyaan klarifikasi sebelumnya: ").append(previousClarification ?: "tidak ada")
+        }
+        val payload = buildJsonObject {
+            put("model", MODEL_ID)
+            put("stream", false)
+            putJsonArray("messages") {
+                add(buildJsonObject {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                })
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", userPrompt)
+                })
+            }
+        }
+
+        val (parsed, totalTokens) = executeChatCompletion(apiKey, payload.toString(), ::parseTodoPayload)
+        TodoNluInference(parsed, totalTokens)
     }
 
     override suspend fun scanReceipt(
@@ -210,6 +285,45 @@ class CodingPortalClient(
             "change":{"type":["number","null"]}
           },
           "required":["store","date","items","total_item","total_discount","total_shopping","cash","change"]
+        }
+        """
+
+
+        const val TODO_COMMAND_SCHEMA = """
+        {
+          "type":"object",
+          "additionalProperties":false,
+          "properties":{
+            "type":{"type":"string","enum":["actions","clarification","unknown"]},
+            "actions":{
+              "type":"array",
+              "items":{
+                "type":"object",
+                "additionalProperties":false,
+                "properties":{
+                  "type":{"type":"string","enum":["add","read","search","update","delete"]},
+                  "items":{
+                    "type":"array",
+                    "items":{
+                      "type":"object",
+                      "additionalProperties":false,
+                      "properties":{
+                        "name":{"type":"string"}
+                      },
+                      "required":["name"]
+                    }
+                  },
+                  "targetName":{"type":["string","null"]},
+                  "newName":{"type":["string","null"]},
+                  "isDone":{"type":["boolean","null"]},
+                  "allMatches":{"type":["boolean","null"]}
+                },
+                "required":["type","items","targetName","newName","isDone","allMatches"]
+              }
+            },
+            "clarification":{"type":["string","null"]}
+          },
+          "required":["type","actions","clarification"]
         }
         """
 

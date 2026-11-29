@@ -148,6 +148,22 @@ Contoh:
 
 Konfirmasi dapat disampaikan melalui teks. Dukungan respons suara menjadi fitur pengembangan berikutnya.
 
+### 5.7 Daftar Tugas
+
+Aplikasi menyediakan tab Tugas terpisah dari daftar belanja. Pengguna dapat membuat banyak daftar tugas (misalnya "Kerjaan" dan "Rumah Tangga"), masing-masing dengan judul dan foto cover opsional.
+
+Di dalam setiap daftar, tugas memiliki judul, foto opsional, dan status selesai/belum. Tugas dapat ditandai selesai, diubah, dan dihapus — sama seperti barang belanja.
+
+Perintah suara dan teks di tab ini dipahami AI dengan konteks tugas, bukan belanja. Konteks mengikuti layar yang sedang terbuka: di halaman overview perintah berlaku untuk daftar, di halaman detail perintah berlaku untuk tugas di dalam daftar tersebut.
+
+Contoh: "Tambah daftar kerjaan", lalu di dalamnya "tambah tugas balas email klien", "tandai balas email sudah selesai".
+
+### 5.8 Foto Referensi
+
+Barang belanja, daftar tugas, dan tugas dapat memiliki foto referensi — misalnya foto kemasan coklat yang dimaksud, atau foto situasi yang ingin dikerjakan.
+
+Foto diambil dari kamera atau galeri, dikompresi di perangkat, dan disimpan di penyimpanan privat aplikasi. Foto ikut dalam file backup sehingga tidak hilang saat pindah perangkat.
+
 ## 6. Main User Journey
 
 Alur penggunaan utama aplikasi:
@@ -181,6 +197,8 @@ Pengembangan tahap pertama difokuskan pada fungsi inti.
 | Menambahkan beberapa barang sekaligus | Wajib |
 | Memahami perintah lanjutan | Wajib |
 | Konfirmasi hasil tindakan | Wajib |
+| Daftar tugas multi-daftar dengan status selesai | Wajib |
+| Foto referensi pada barang, daftar tugas, dan tugas | Wajib |
 | Input melalui keyboard | Pendukung |
 | Respons suara | Pengembangan berikutnya |
 | Aktivasi melalui wake word | Pengembangan berikutnya |
@@ -298,7 +316,12 @@ Setelah MVP berhasil dikembangkan dan diuji, aplikasi dapat diperluas dengan fit
 - Perhitungan estimasi total belanja.
 - Pengelolaan anggaran belanja.
 
-**Phase 4: Intelligent Shopping Assistant**
+**Phase 4: Advanced Task Management**
+- Deadline, prioritas, dan catatan pada tugas.
+- Beberapa foto per barang atau tugas.
+- Pengingat untuk tugas yang belum selesai.
+
+**Phase 5: Intelligent Shopping Assistant**
 - Rekomendasi kebutuhan belanja.
 - Pengingat barang yang perlu dibeli.
 - Analisis pola belanja.

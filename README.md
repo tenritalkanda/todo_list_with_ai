@@ -4,6 +4,15 @@ Voice-controlled shopping list for Android, in Bahasa Indonesia. Native Kotlin +
 Jetpack Compose (Material 3), Room persistence. Speak or type commands to
 add/edit/delete items, scan receipts, and search places in Google Maps.
 
+A second tab, **Tugas**, holds to-do lists: multiple named lists (with optional
+cover photos), each containing tasks with a title, optional photo, and done
+state. Voice/text commands there are interpreted as task operations — the AI
+context follows the screen you're on (list overview vs. inside a list), never
+guesswork. Shopping items can carry reference photos too. All photos are
+compressed on-device into app-private storage and travel inside the ZIP
+backup, so they survive moving to a new phone. Backups are a single `.zip`
+(manifest + photo files); legacy JSON backups still restore.
+
 ## Building and installing
 
 Prerequisites: Android SDK command-line tools and OpenJDK — see `AGENTS.md`

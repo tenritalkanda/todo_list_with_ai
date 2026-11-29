@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.tenri.daftarbelanja.data.BackupStore
+import com.tenri.daftarbelanja.data.PhotoStore
+import com.tenri.daftarbelanja.data.ZipBackupCodec
 import com.tenri.daftarbelanja.data.ReceiptEntity
 import com.tenri.daftarbelanja.data.ReceiptItemEntity
 import com.tenri.daftarbelanja.data.ReceiptRepository
@@ -15,6 +17,7 @@ import com.tenri.daftarbelanja.data.ShoppingBackupCodec
 import com.tenri.daftarbelanja.data.ShoppingItemEntity
 import com.tenri.daftarbelanja.data.ShoppingListRepository
 import com.tenri.daftarbelanja.data.toBackupItem
+import com.tenri.daftarbelanja.data.toBackupTodoList
 import com.tenri.daftarbelanja.data.toBackupReceipt
 import com.tenri.daftarbelanja.data.toEntities
 import com.tenri.daftarbelanja.data.toEntity
@@ -30,6 +33,8 @@ import com.tenri.daftarbelanja.nlu.ShoppingCommandExecutor
 import com.tenri.daftarbelanja.security.ApiKeyStore
 import com.tenri.daftarbelanja.security.normalizeCodingPortalApiKey
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +44,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class ShoppingListUiState(
     val items: List<ShoppingItemEntity> = emptyList(),
@@ -75,6 +82,7 @@ class ShoppingListViewModel(
     private val receiptRepository: ReceiptRepository? = null,
     private val receiptScanEngine: ReceiptScanEngine? = null,
     private val backupStore: BackupStore? = null,
+    private val photoStore: PhotoStore? = null,
 ) : ViewModel() {
     private val commandExecutor = ShoppingCommandExecutor(repository)
     // Barang terakhir yang kena aksi — dipakai AI untuk memahami perintah
@@ -141,7 +149,27 @@ class ShoppingListViewModel(
 
     fun deleteItem(item: ShoppingItemEntity) {
         viewModelScope.launch {
-            repository.deleteItem(item.id)
+            if (repository.deleteItem(item.id)) {
+                item.photoPath?.let { photoStore?.delete(it) }
+            }
+        }
+    }
+
+    fun attachItemPhoto(item: ShoppingItemEntity, bytes: ByteArray) {
+        val store = photoStore ?: return
+        viewModelScope.launch {
+            store.attachPhoto(bytes, item.photoPath) { name ->
+                repository.updateItem(item.copy(photoPath = name))
+            }
+        }
+    }
+
+    fun removeItemPhoto(item: ShoppingItemEntity) {
+        val store = photoStore ?: return
+        viewModelScope.launch {
+            store.detachPhoto(item.photoPath) {
+                repository.updateItem(item.copy(photoPath = null))
+            }
         }
     }
 
@@ -166,36 +194,7 @@ class ShoppingListViewModel(
         themeStore?.write(mode)
     }
 
-    suspend fun exportBackupJson(): String? {
-        val store = backupStore
-        if (store == null) {
-            _backupState.value = BackupUiState(message = "Fitur backup tidak tersedia.")
-            return null
-        }
-        _backupState.value = BackupUiState(inProgress = true)
-        return try {
-            val items = store.loadItems().map { it.toBackupItem() }
-            val receipts = store.loadReceipts().map { it.toBackupReceipt() }
-            val json = ShoppingBackupCodec.encode(
-                ShoppingBackup(
-                    exportedAt = System.currentTimeMillis(),
-                    apiKey = apiKeyStore.readKey(),
-                    themeMode = _themeMode.value.name.lowercase(),
-                    items = items,
-                    receipts = receipts,
-                ),
-            )
-            _backupState.value = BackupUiState(
-                message = "Backup siap: ${items.size} item, ${receipts.size} struk.",
-            )
-            json
-        } catch (error: Exception) {
-            _backupState.value = BackupUiState(message = "Gagal membuat backup. Coba lagi.")
-            null
-        }
-    }
-
-    suspend fun restoreBackupJson(raw: String): Boolean {
+    suspend fun exportBackupZip(output: OutputStream): Boolean {
         val store = backupStore
         if (store == null) {
             _backupState.value = BackupUiState(message = "Fitur backup tidak tersedia.")
@@ -203,11 +202,96 @@ class ShoppingListViewModel(
         }
         _backupState.value = BackupUiState(inProgress = true)
         return try {
-            val backup = ShoppingBackupCodec.decode(raw)
-            store.replaceAll(
-                items = backup.items.map { it.toEntity() },
-                receipts = backup.receipts.map { it.toEntities() },
+            val items = store.loadItems()
+            val receipts = store.loadReceipts()
+            val todoLists = store.loadTodoLists()
+            val photoNames = buildSet {
+                items.mapNotNullTo(this) { it.photoPath }
+                todoLists.forEach { entry ->
+                    entry.list.coverPhotoPath?.let(::add)
+                    entry.tasks.mapNotNullTo(this) { it.photoPath }
+                }
+            }
+            val photos = mutableMapOf<String, ByteArray>()
+            photoNames.forEach { name ->
+                photoStore?.read(name)?.let { photos[name] = it }
+            }
+            val backup = ShoppingBackup(
+                exportedAt = System.currentTimeMillis(),
+                apiKey = apiKeyStore.readKey(),
+                themeMode = _themeMode.value.name.lowercase(),
+                items = items.map { it.toBackupItem() },
+                receipts = receipts.map { it.toBackupReceipt() },
+                todoLists = todoLists.map { it.toBackupTodoList() },
             )
+            withContext(Dispatchers.IO) {
+                ZipBackupCodec.encode(backup, photos, output)
+            }
+            _backupState.value = BackupUiState(
+                message = "Backup siap: ${items.size} item, ${receipts.size} struk, ${todoLists.size} daftar tugas.",
+            )
+            true
+        } catch (error: Exception) {
+            _backupState.value = BackupUiState(message = "Gagal membuat backup. Coba lagi.")
+            false
+        }
+    }
+
+    suspend fun restoreBackup(input: InputStream): Boolean {
+        val store = backupStore
+        if (store == null) {
+            _backupState.value = BackupUiState(message = "Fitur backup tidak tersedia.")
+            return false
+        }
+        _backupState.value = BackupUiState(inProgress = true)
+        return try {
+            val backup: ShoppingBackup
+            val photos: Map<String, ByteArray>
+            val bytes = withContext(Dispatchers.IO) { input.readBytes() }
+            val isZip = bytes.size >= 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+            if (isZip) {
+                val decoded = ZipBackupCodec.decode(bytes.inputStream())
+                backup = decoded.backup
+                photos = decoded.photos
+            } else {
+                val text = bytes.toString(Charsets.UTF_8)
+                if (text.length > MAX_BACKUP_CHARS) {
+                    throw IllegalArgumentException("File backup terlalu besar.")
+                }
+                backup = ShoppingBackupCodec.decode(text)
+                photos = emptyMap()
+            }
+
+            suspend fun remapPhoto(archiveName: String?): String? {
+                if (archiveName == null) return null
+                val photoBytes = photos[archiveName] ?: return null
+                return photoStore?.save(photoBytes)
+            }
+
+            val restoredItems = backup.items.map { item ->
+                item.toEntity().copy(photoPath = remapPhoto(item.photoPath))
+            }
+            val restoredTodos = backup.todoLists.map { entry ->
+                val (listEntity, taskEntities) = entry.toEntities()
+                val list = listEntity.copy(coverPhotoPath = remapPhoto(entry.coverPhotoPath))
+                val tasks = taskEntities.zip(entry.tasks).map { (taskEntity, backupTask) ->
+                    taskEntity.copy(photoPath = remapPhoto(backupTask.photoPath))
+                }
+                list to tasks
+            }
+            store.replaceAll(
+                items = restoredItems,
+                receipts = backup.receipts.map { it.toEntities() },
+                todoLists = restoredTodos,
+            )
+            val keepNames = buildSet {
+                restoredItems.mapNotNullTo(this) { it.photoPath }
+                restoredTodos.forEach { (list, tasks) ->
+                    list.coverPhotoPath?.let(::add)
+                    tasks.mapNotNullTo(this) { it.photoPath }
+                }
+            }
+            photoStore?.sweep(keepNames)
             backup.themeMode
                 ?.let { stored -> ThemeMode.entries.firstOrNull { it.name.equals(stored, ignoreCase = true) } }
                 ?.let(::setThemeMode)
@@ -218,7 +302,7 @@ class ShoppingListViewModel(
                 _apiKeyError.value = null
             }
             _backupState.value = BackupUiState(
-                message = "Restore selesai: ${backup.items.size} item, ${backup.receipts.size} struk.",
+                message = "Restore selesai: ${backup.items.size} item, ${backup.receipts.size} struk, ${backup.todoLists.size} daftar tugas.",
             )
             true
         } catch (error: IllegalArgumentException) {
@@ -444,6 +528,8 @@ class ShoppingListViewModel(
     private fun String.apiKeyHint(): String = "••••${takeLast(4)}"
 
     companion object {
+        private const val MAX_BACKUP_CHARS = 10_000_000
+
         fun factory(
             repository: ShoppingListRepository,
             apiKeyStore: ApiKeyStore,
@@ -453,6 +539,7 @@ class ShoppingListViewModel(
             receiptRepository: ReceiptRepository? = null,
             receiptScanEngine: ReceiptScanEngine? = null,
             backupStore: BackupStore? = null,
+            photoStore: PhotoStore? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ShoppingListViewModel(
@@ -464,6 +551,7 @@ class ShoppingListViewModel(
                     receiptRepository,
                     receiptScanEngine,
                     backupStore,
+                    photoStore,
                 )
             }
         }

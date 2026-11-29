@@ -32,7 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tenri.daftarbelanja.nlu.AiDebugExchange
 
-/** Pengaturan: API key, backup/restore ke file JSON, dan viewer debug request AI terakhir. */
+/** Pengaturan: API key, backup/restore ke file ZIP, dan viewer debug request AI terakhir. */
 @Composable
 internal fun SettingsDialog(
     apiKeyHint: String?,
@@ -130,7 +130,7 @@ internal fun SettingsDialog(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Backup daftar belanja, riwayat struk, tema, dan API key ke satu file JSON. Pilih Google Drive sebagai lokasi supaya tersimpan di cloud.",
+                        text = "Backup daftar belanja, riwayat struk, daftar tugas, semua foto, tema, dan API key ke satu file ZIP. Pilih Google Drive sebagai lokasi supaya tersimpan di cloud.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

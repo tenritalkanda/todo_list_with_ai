@@ -32,12 +32,12 @@ sealed interface ShoppingAction {
     data object Read : ShoppingAction
 }
 
-private fun String.sentenceCase(): String =
+internal fun String.sentenceCase(): String =
     replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
 
 // Matching sengaja longgar dua arah: "susu" cocok dengan "susu uht",
 // dan "susu uht" juga cocok dengan "susu".
-private fun normalizedNameMatches(normalizedName: String, normalizedTarget: String): Boolean =
+internal fun normalizedNameMatches(normalizedName: String, normalizedTarget: String): Boolean =
     normalizedName.contains(normalizedTarget) || normalizedTarget.contains(normalizedName)
 
 sealed interface CommandResult {

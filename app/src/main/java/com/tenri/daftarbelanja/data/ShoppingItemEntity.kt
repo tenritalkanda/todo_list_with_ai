@@ -13,4 +13,5 @@ data class ShoppingItemEntity(
     val isBought: Boolean,
     val createdAt: Long,
     val updatedAt: Long,
+    val photoPath: String? = null,
 )

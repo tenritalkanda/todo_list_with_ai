@@ -70,9 +70,9 @@ internal fun CommandDock(
     onSubmit: (String) -> Unit,
     onDismissFeedback: () -> Unit,
     onVoiceCaptureChanged: (Boolean) -> Unit,
-    onOpenCameraScan: () -> Unit,
-    onOpenGalleryScan: () -> Unit,
-    onOpenReceiptHistory: () -> Unit,
+    onOpenCameraScan: (() -> Unit)? = null,
+    onOpenGalleryScan: (() -> Unit)? = null,
+    onOpenReceiptHistory: (() -> Unit)? = null,
     onTranscript: (String, Long, String) -> Unit,
 ) {
     Surface(
@@ -101,14 +101,16 @@ internal fun CommandDock(
                         onFocusSignalConsumed = onSignalConsumed,
                     )
                     Spacer(Modifier.width(10.dp))
-                    ReceiptScanButton(
-                        enabled = !commandState.isProcessing && !isVoiceCapturing,
-                        scanEnabled = enabled,
-                        onOpenCamera = onOpenCameraScan,
-                        onOpenGallery = onOpenGalleryScan,
-                        onOpenHistory = onOpenReceiptHistory,
-                    )
-                    Spacer(Modifier.width(10.dp))
+                    if (onOpenCameraScan != null && onOpenGalleryScan != null && onOpenReceiptHistory != null) {
+                        ReceiptScanButton(
+                            enabled = !commandState.isProcessing && !isVoiceCapturing,
+                            scanEnabled = enabled,
+                            onOpenCamera = onOpenCameraScan,
+                            onOpenGallery = onOpenGalleryScan,
+                            onOpenHistory = onOpenReceiptHistory,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
                     VoiceInputButton(
                         enabled = enabled,
                         isProcessing = commandState.isProcessing,

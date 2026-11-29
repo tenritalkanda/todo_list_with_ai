@@ -58,6 +58,19 @@ Rules of the road:
   upload key is introduced later (e.g. for Play Store), builds signed with it
   cannot upgrade over debug-key installs — plan backup/restore of user data
   before switching keys.
+- **The manual sign chain can silently install a stale APK.** 2026-11-29 incident:
+  `apksigner` needs java on PATH (`export JAVA_HOME=/opt/homebrew/opt/openjdk` first) —
+  without it the sign step fails, and if stderr is suppressed the chain still runs
+  `adb install` on the OLD `/tmp/app-release-signed.apk` (can be sessions old, wrong
+  schema entirely). `install` still prints Success. Rules: never `2>/dev/null` the sign
+  step, `rm -f` the /tmp intermediates before re-signing, and before installing verify
+  the signed artifact itself — unzip `classes*.dex` and check the Room identity hash
+  from `app/build/generated/ksp/release/.../AppDatabase_Impl.kt` is present:
+  `strings classes*.dex | grep -c <hash>` must be > 0. After install, verify with a real
+  cold start: `am force-stop`, `logcat -c`, launch, wait 5 s, `logcat -d | grep -c
+  'FATAL EXCEPTION'` must be 0 AND `pidof` must return a pid — a launch behind the
+  lockscreen can pass trivially without ever starting the app.
+
 - Release installs are not debuggable: `run-as` stops working. To inspect the
   db again, reinstall the debug build (`install -r`, data preserved).
 - To measure scroll/render performance: `dumpsys gfxinfo com.tenri.daftarbelanja reset`,

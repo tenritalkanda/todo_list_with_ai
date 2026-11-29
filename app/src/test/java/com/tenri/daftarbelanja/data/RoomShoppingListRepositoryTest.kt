@@ -60,6 +60,16 @@ class RoomShoppingListRepositoryTest {
     }
 
     @Test
+    fun updateItemPreservesPhotoPath() = runTest {
+        val repository = RoomShoppingListRepository(FakeShoppingItemDao(), now = { 1_000L })
+        val item = repository.addItem("Coklat", 1.0, "pcs")
+
+        assertTrue(repository.updateItem(item.copy(photoPath = "photo-abc.jpg")))
+
+        assertEquals("photo-abc.jpg", repository.getItems().single().photoPath)
+    }
+
+    @Test
     fun observeItemsExposesDaoItems() = runTest {
         val dao = FakeShoppingItemDao()
         val repository = RoomShoppingListRepository(dao, now = { 1_000L })

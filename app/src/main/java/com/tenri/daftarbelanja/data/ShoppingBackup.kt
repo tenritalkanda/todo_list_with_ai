@@ -12,6 +12,7 @@ data class ShoppingBackup(
     val themeMode: String? = null,
     val items: List<BackupItem> = emptyList(),
     val receipts: List<BackupReceipt> = emptyList(),
+    val todoLists: List<BackupTodoList> = emptyList(),
 )
 
 @Serializable
@@ -22,6 +23,7 @@ data class BackupItem(
     val isBought: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long,
+    val photoPath: String? = null,
 )
 
 @Serializable
@@ -46,12 +48,30 @@ data class BackupReceiptItem(
     val totalPrice: Long? = null,
 )
 
+@Serializable
+data class BackupTodoList(
+    val title: String,
+    val coverPhotoPath: String? = null,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val tasks: List<BackupTodoTask> = emptyList(),
+)
+
+@Serializable
+data class BackupTodoTask(
+    val title: String,
+    val photoPath: String? = null,
+    val isDone: Boolean = false,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
 /**
  * Encode/decode file backup JSON. Kalau format berubah incompatible, naikkan
  * SCHEMA_VERSION — restore menolak versi lain supaya data user tidak rusak.
  */
 object ShoppingBackupCodec {
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
 
     private val json = Json {
         prettyPrint = true
@@ -72,7 +92,7 @@ object ShoppingBackupCodec {
     }
 
     private fun validate(backup: ShoppingBackup) {
-        require(backup.schemaVersion == SCHEMA_VERSION) {
+        require(backup.schemaVersion in 1..SCHEMA_VERSION) {
             "Versi file backup tidak didukung (v${backup.schemaVersion})."
         }
         require(backup.items.all { it.name.isNotBlank() }) {
@@ -94,6 +114,12 @@ object ShoppingBackupCodec {
         require(backup.receipts.all { receipt -> receipt.items.all { it.quantity == null || it.quantity > 0 } }) {
             "File backup tidak valid: jumlah item struk harus lebih dari nol."
         }
+        require(backup.todoLists.all { it.title.isNotBlank() }) {
+            "File backup tidak valid: ada daftar tugas tanpa judul."
+        }
+        require(backup.todoLists.all { list -> list.tasks.all { it.title.isNotBlank() } }) {
+            "File backup tidak valid: ada tugas tanpa judul."
+        }
     }
 }
 
@@ -104,6 +130,7 @@ fun ShoppingItemEntity.toBackupItem(): BackupItem = BackupItem(
     isBought = isBought,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    photoPath = photoPath,
 )
 
 fun BackupItem.toEntity(): ShoppingItemEntity {
@@ -116,6 +143,7 @@ fun BackupItem.toEntity(): ShoppingItemEntity {
         isBought = isBought,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        photoPath = photoPath,
     )
 }
 
@@ -161,4 +189,43 @@ fun BackupReceipt.toEntities(): Pair<ReceiptEntity, List<ReceiptItemEntity>> {
         )
     }
     return receipt to receiptItems
+}
+fun TodoListWithTasks.toBackupTodoList(): BackupTodoList = BackupTodoList(
+    title = list.title,
+    coverPhotoPath = list.coverPhotoPath,
+    createdAt = list.createdAt,
+    updatedAt = list.updatedAt,
+    tasks = tasks.map { task ->
+        BackupTodoTask(
+            title = task.title,
+            photoPath = task.photoPath,
+            isDone = task.isDone,
+            createdAt = task.createdAt,
+            updatedAt = task.updatedAt,
+        )
+    },
+)
+
+fun BackupTodoList.toEntities(): Pair<TodoListEntity, List<TodoTaskEntity>> {
+    val cleanTitle = collapseWhitespace(title)
+    val list = TodoListEntity(
+        title = cleanTitle,
+        normalizedTitle = normalizeItemName(cleanTitle),
+        coverPhotoPath = coverPhotoPath,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+    val todoTasks = tasks.map { task ->
+        val cleanTaskTitle = collapseWhitespace(task.title)
+        TodoTaskEntity(
+            listId = 0,
+            title = cleanTaskTitle,
+            normalizedTitle = normalizeItemName(cleanTaskTitle),
+            photoPath = task.photoPath,
+            isDone = task.isDone,
+            createdAt = task.createdAt,
+            updatedAt = task.updatedAt,
+        )
+    }
+    return list to todoTasks
 }

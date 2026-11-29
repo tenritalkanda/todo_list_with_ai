@@ -29,19 +29,42 @@ abstract class BackupDao {
     @Insert
     abstract suspend fun insertReceiptItems(items: List<ReceiptItemEntity>)
 
+    @Transaction
+    @Query("SELECT * FROM todo_lists ORDER BY createdAt ASC")
+    abstract suspend fun getAllTodoListsWithTasks(): List<TodoListWithTasks>
+
+    @Query("DELETE FROM todo_tasks")
+    abstract suspend fun deleteAllTodoTasks()
+
+    @Query("DELETE FROM todo_lists")
+    abstract suspend fun deleteAllTodoLists()
+
+    @Insert
+    abstract suspend fun insertTodoList(list: TodoListEntity): Long
+
+    @Insert
+    abstract suspend fun insertTodoTasks(tasks: List<TodoTaskEntity>)
+
     // Restore hapus semua data lama sebelum insert — tanpa transaksi,
     // kegagalan di tengah jalan meninggalkan database kosong.
     @Transaction
     open suspend fun replaceAll(
         items: List<ShoppingItemEntity>,
         receipts: List<Pair<ReceiptEntity, List<ReceiptItemEntity>>>,
+        todoLists: List<Pair<TodoListEntity, List<TodoTaskEntity>>>,
     ) {
+        deleteAllTodoTasks()
+        deleteAllTodoLists()
         deleteAllItems()
         deleteAllReceipts()
         insertItems(items)
         receipts.forEach { (receipt, receiptItems) ->
             val receiptId = insertReceipt(receipt)
             insertReceiptItems(receiptItems.map { it.copy(receiptId = receiptId) })
+        }
+        todoLists.forEach { (list, tasks) ->
+            val listId = insertTodoList(list)
+            insertTodoTasks(tasks.map { it.copy(listId = listId) })
         }
     }
 }
@@ -52,9 +75,12 @@ interface BackupStore {
 
     suspend fun loadReceipts(): List<ReceiptWithItems>
 
+    suspend fun loadTodoLists(): List<TodoListWithTasks>
+
     suspend fun replaceAll(
         items: List<ShoppingItemEntity>,
         receipts: List<Pair<ReceiptEntity, List<ReceiptItemEntity>>>,
+        todoLists: List<Pair<TodoListEntity, List<TodoTaskEntity>>>,
     )
 }
 
@@ -63,10 +89,13 @@ class RoomBackupStore(private val dao: BackupDao) : BackupStore {
 
     override suspend fun loadReceipts(): List<ReceiptWithItems> = dao.getAllReceiptsWithItems()
 
+    override suspend fun loadTodoLists(): List<TodoListWithTasks> = dao.getAllTodoListsWithTasks()
+
     override suspend fun replaceAll(
         items: List<ShoppingItemEntity>,
         receipts: List<Pair<ReceiptEntity, List<ReceiptItemEntity>>>,
+        todoLists: List<Pair<TodoListEntity, List<TodoTaskEntity>>>,
     ) {
-        dao.replaceAll(items, receipts)
+        dao.replaceAll(items, receipts, todoLists)
     }
 }

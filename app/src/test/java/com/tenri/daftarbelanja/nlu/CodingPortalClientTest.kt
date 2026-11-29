@@ -163,6 +163,104 @@ class CodingPortalClientTest {
         assertEquals(responsePayload, debugStore.lastExchange.value!!.responseJson)
     }
 
+
+    @Test
+    fun shoppingSystemPromptRefusesClearlyNonGroceryInput() = runTest {
+        val nluPayload = """{"type":"unknown","actions":[],"clarification":"Itu kayaknya tugas, bukan barang belanja. Buka tab Tugas dulu ya."}"""
+        val responsePayload = """
+            {
+              "choices":[{"message":{"role":"assistant","content":${kotlinx.serialization.json.Json.encodeToString(nluPayload)}}}],
+              "usage":{"total_tokens":5}
+            }
+        """.trimIndent()
+        val interceptor = CaptureInterceptor(responsePayload)
+        val client = CodingPortalClient(
+            apiKeyProvider = { "ppe-sk-test-key" },
+            httpClient = OkHttpClient.Builder().addInterceptor(interceptor).build(),
+        )
+
+        val result = client.parseCommand("ingatkan aku nulis blog besok", emptyList(), null)
+
+        val payload = kotlinx.serialization.json.Json.parseToJsonElement(interceptor.body!!).jsonObject
+        val systemPrompt = payload.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
+        assertTrue(systemPrompt.contains("bukan barang belanja"))
+        assertTrue(systemPrompt.contains("Tugas"))
+        assertTrue(result.parsed is ParsedNlu.Clarification)
+        assertTrue((result.parsed as ParsedNlu.Clarification).message.contains("Tugas"))
+    }
+
+    @Test
+    fun parseTodoCommandPostsTodoPromptAndParsesActions() = runTest {
+        val nluPayload = """
+            {
+              "type":"actions",
+              "actions":[
+                {
+                  "type":"update",
+                  "items":[],
+                  "targetName":"cuci piring",
+                  "newName":null,
+                  "isDone":true,
+                  "allMatches":null
+                }
+              ],
+              "clarification":null
+            }
+        """.trimIndent()
+        val responsePayload = """
+            {
+              "choices":[{"message":{"role":"assistant","content":${kotlinx.serialization.json.Json.encodeToString(nluPayload)}}}],
+              "usage":{"total_tokens":31}
+            }
+        """.trimIndent()
+        val interceptor = CaptureInterceptor(responsePayload)
+        val client = CodingPortalClient(
+            apiKeyProvider = { "ppe-sk-test-key" },
+            httpClient = OkHttpClient.Builder().addInterceptor(interceptor).build(),
+        )
+
+        val result = client.parseTodoCommand(
+            "cuci piring udah beres",
+            listOf("cuci piring", "buang sampah"),
+            lastAffectedTitle = null,
+            previousClarification = null,
+            level = TodoCommandLevel.TASKS,
+        )
+
+        val payload = kotlinx.serialization.json.Json.parseToJsonElement(interceptor.body!!).jsonObject
+        val systemPrompt = payload.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
+        assertTrue(systemPrompt.contains("tugas"))
+        assertTrue(systemPrompt.contains("isDone"))
+        val userPrompt = payload.getValue("messages").jsonArray[1].jsonObject.getValue("content").jsonPrimitive.content
+        assertTrue(userPrompt.contains("cuci piring udah beres"))
+        assertTrue(userPrompt.contains("buang sampah"))
+        val update = (result.parsed as ParsedTodoNlu.Actions).actions.single() as TodoAction.Update
+        assertEquals(true, update.isDone)
+        assertEquals(31, result.totalTokens)
+    }
+
+    @Test
+    fun parseTodoCommandListLevelUsesListWording() = runTest {
+        val nluPayload = """{"type":"actions","actions":[],"clarification":null}"""
+        val responsePayload = """
+            {
+              "choices":[{"message":{"role":"assistant","content":${kotlinx.serialization.json.Json.encodeToString(nluPayload)}}}],
+              "usage":{"total_tokens":3}
+            }
+        """.trimIndent()
+        val interceptor = CaptureInterceptor(responsePayload)
+        val client = CodingPortalClient(
+            apiKeyProvider = { "ppe-sk-test-key" },
+            httpClient = OkHttpClient.Builder().addInterceptor(interceptor).build(),
+        )
+
+        client.parseTodoCommand("buat daftar rumah tangga", emptyList(), null, null, TodoCommandLevel.LISTS)
+
+        val payload = kotlinx.serialization.json.Json.parseToJsonElement(interceptor.body!!).jsonObject
+        val systemPrompt = payload.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
+        assertTrue(systemPrompt.contains("daftar tugas"))
+    }
+
     private class CaptureInterceptor(responsePayload: String, private val code: Int = 200) : Interceptor {
         private val responseBody = responsePayload.toResponseBody("application/json".toMediaType())
         var request: Request? = null

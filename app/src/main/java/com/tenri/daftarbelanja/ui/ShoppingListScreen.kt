@@ -58,16 +58,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAB_SHOPPING = 0
-private const val TAB_MAPS = 1
-private const val MAX_BACKUP_CHARS = 10_000_000
+private const val TAB_TODO = 1
+private const val TAB_MAPS = 2
 
 /**
- * Layar utama aplikasi. File ini hanya wiring: merakit header, tab, dialog,
+ * Layar utama aplikasi. File ini hanya wiring: menyusun header, tab, dialog,
  * dan event ke ViewModel — tampilan per bagian ada di file masing-masing.
  */
 @Composable
 fun ShoppingListScreen(
     viewModel: ShoppingListViewModel,
+    todoViewModel: TodoViewModel,
     voiceShoppingSignal: Int = 0,
     openMapsSignal: Int = 0,
     askAnythingSignal: Int = 0,
@@ -88,51 +89,32 @@ fun ShoppingListScreen(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showReceiptHistory by rememberSaveable { mutableStateOf(false) }
     var isVoiceCapturing by remember { mutableStateOf(false) }
+    var todoAddSignal by remember { mutableIntStateOf(0) }
     var editorTarget by remember { mutableStateOf<ItemEditorTarget?>(null) }
-    var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
+    var pendingRestoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val commandFieldState = rememberTextFieldState()
     val receiptImageLaunchers = rememberReceiptImageLaunchers { image ->
         viewModel.scanReceipt(image.bytes, image.mimeType)
     }
 
     val backupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json"),
+        ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val json = viewModel.exportBackupJson() ?: return@launch
-            val message = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { output ->
-                        output.write(json.toByteArray(Charsets.UTF_8))
-                    } ?: error("Output stream tidak tersedia")
-                }
-            }.fold(
-                onSuccess = { "Backup tersimpan." },
-                onFailure = { "Gagal menulis file backup." },
-            )
-            viewModel.setBackupMessage(message)
+            val opened = withContext(Dispatchers.IO) {
+                context.contentResolver.openOutputStream(uri)
+            }
+            if (opened == null) {
+                viewModel.setBackupMessage("Gagal menulis file backup.")
+            } else {
+                opened.use { viewModel.exportBackupZip(it) }
+            }
         }
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val text = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        input.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    } ?: error("Input stream tidak tersedia")
-                }
-            }.getOrElse {
-                viewModel.setBackupMessage("Gagal membaca file backup.")
-                return@launch
-            }
-            if (text.length > MAX_BACKUP_CHARS) {
-                viewModel.setBackupMessage("File backup terlalu besar.")
-                return@launch
-            }
-            pendingRestoreJson = text
-        }
+        pendingRestoreUri = uri
     }
 
     val pendingItems = remember(state.items) { state.items.filterNot { it.isBought } }
@@ -170,7 +152,13 @@ fun ShoppingListScreen(
             tab = selectedTab,
             themeMode = themeMode,
             onThemeModeSelected = viewModel::setThemeMode,
-            onAddItem = { editorTarget = ItemEditorTarget.Add },
+            onAddItem = {
+                if (selectedTab == TAB_TODO) {
+                    todoAddSignal += 1
+                } else {
+                    editorTarget = ItemEditorTarget.Add
+                }
+            },
             onOpenSettings = { showSettings = true },
             modifier = Modifier.statusBarsPadding(),
         )
@@ -182,6 +170,11 @@ fun ShoppingListScreen(
                 text = { Text("Daftar Belanja") },
             )
             Tab(
+                selected = selectedTab == TAB_TODO,
+                onClick = { selectedTab = TAB_TODO },
+                text = { Text("Tugas") },
+            )
+            Tab(
                 selected = selectedTab == TAB_MAPS,
                 onClick = { selectedTab = TAB_MAPS },
                 text = { Text("Cari di Maps") },
@@ -189,6 +182,17 @@ fun ShoppingListScreen(
         }
 
         when (selectedTab) {
+            TAB_TODO -> TodoTab(
+                viewModel = todoViewModel,
+                addSignal = todoAddSignal,
+                voiceStartSignal = voiceShoppingSignal,
+                focusSignal = askAnythingSignal,
+                onSignalConsumed = onWidgetSignalConsumed,
+                isVoiceCapturing = isVoiceCapturing,
+                onVoiceCaptureChanged = { isVoiceCapturing = it },
+                modifier = Modifier.weight(1f),
+            )
+
             TAB_MAPS -> MapsCommandTab(
                 enabled = !commandState.isProcessing && !isVoiceCapturing,
                 isProcessing = commandState.isProcessing,
@@ -262,6 +266,11 @@ fun ShoppingListScreen(
     }
 
     editorTarget?.let { target ->
+        // Entity hasil snapshot bisa basi setelah foto diganti — ambil ulang
+        // dari state supaya lampiran berikutnya tidak membocorkan file lama.
+        val freshItem = (target as? ItemEditorTarget.Edit)?.let { edit ->
+            state.items.firstOrNull { it.id == edit.item.id } ?: edit.item
+        }
         ItemEditorDialog(
             target = target,
             items = state.items,
@@ -274,6 +283,13 @@ fun ShoppingListScreen(
             },
             onEditExisting = { editorTarget = ItemEditorTarget.Edit(it) },
             onDismiss = { editorTarget = null },
+            photoName = freshItem?.photoPath,
+            onPhotoBytes = freshItem?.let { item ->
+                { bytes -> viewModel.attachItemPhoto(item, bytes) }
+            },
+            onPhotoRemoved = freshItem?.let { item ->
+                { viewModel.removeItemPhoto(item) }
+            },
         )
     }
 
@@ -285,9 +301,9 @@ fun ShoppingListScreen(
             aiDebugExchange = aiDebugExchange,
             backupMessage = backupState.message,
             backupInProgress = backupState.inProgress,
-            onBackup = { backupLauncher.launch("daftar-belanja-${LocalDate.now()}.json") },
+            onBackup = { backupLauncher.launch("daftar-belanja-${LocalDate.now()}.zip") },
             onRestore = {
-                restoreLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                restoreLauncher.launch(arrayOf("application/zip", "application/json", "text/plain", "application/octet-stream"))
             },
             onSave = viewModel::saveApiKey,
             onClear = viewModel::clearApiKey,
@@ -295,29 +311,38 @@ fun ShoppingListScreen(
         )
     }
 
-    pendingRestoreJson?.let { json ->
+    pendingRestoreUri?.let { uri ->
         AlertDialog(
-            onDismissRequest = { pendingRestoreJson = null },
+            onDismissRequest = { pendingRestoreUri = null },
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Restore dari backup?") },
             text = {
                 Text(
-                    "Semua daftar belanja dan riwayat struk saat ini akan diganti dengan isi file backup. Tema dan API key ikut dipulihkan. Tindakan ini tidak bisa dibatalkan.",
+                    "Semua daftar belanja, riwayat struk, dan daftar tugas saat ini akan diganti dengan isi file backup. Tema dan API key ikut dipulihkan. Tindakan ini tidak bisa dibatalkan.",
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        pendingRestoreJson = null
-                        scope.launch { viewModel.restoreBackupJson(json) }
+                        pendingRestoreUri = null
+                        scope.launch {
+                            val opened = withContext(Dispatchers.IO) {
+                                context.contentResolver.openInputStream(uri)
+                            }
+                            if (opened == null) {
+                                viewModel.setBackupMessage("Gagal membaca file backup.")
+                            } else {
+                                opened.use { viewModel.restoreBackup(it) }
+                            }
+                        }
                     },
                 ) {
                     Text("Restore")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRestoreJson = null }) {
+                TextButton(onClick = { pendingRestoreUri = null }) {
                     Text("Batal")
                 }
             },
@@ -335,6 +360,7 @@ private fun ScreenHeader(
     modifier: Modifier = Modifier,
 ) {
     val isShoppingTab = tab == TAB_SHOPPING
+    val isTodoTab = tab == TAB_TODO
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -342,12 +368,16 @@ private fun ScreenHeader(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = if (isShoppingTab) "Daftar Belanja" else "Cari di Maps",
+                text = when {
+                    isShoppingTab -> "Daftar Belanja"
+                    isTodoTab -> "Tugas"
+                    else -> "Cari di Maps"
+                },
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.onBackground,
             )
-            if (isShoppingTab) {
+            if (isShoppingTab || isTodoTab) {
                 FilledTonalIconButton(
                     onClick = onAddItem,
                     modifier = Modifier.size(48.dp),
@@ -358,7 +388,7 @@ private fun ScreenHeader(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Add,
-                        contentDescription = "Tambah barang",
+                        contentDescription = if (isTodoTab) "Tambah tugas" else "Tambah barang",
                         modifier = Modifier.size(22.dp),
                     )
                 }

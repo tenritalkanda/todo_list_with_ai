@@ -15,6 +15,7 @@ import com.tenri.daftarbelanja.ui.DaftarBelanjaTheme
 import com.tenri.daftarbelanja.ui.SharedPreferencesThemeStore
 import com.tenri.daftarbelanja.ui.ShoppingListScreen
 import com.tenri.daftarbelanja.ui.ShoppingListViewModel
+import com.tenri.daftarbelanja.ui.TodoViewModel
 import com.tenri.daftarbelanja.widget.QuickMicWidgetProvider
 
 class MainActivity : ComponentActivity() {
@@ -24,13 +25,19 @@ class MainActivity : ComponentActivity() {
     private val openMapsSignal = mutableIntStateOf(0)
     private val askAnythingSignal = mutableIntStateOf(0)
 
-    private val viewModel: ShoppingListViewModel by viewModels {
+    // Satu client+debug store dipakai kedua ViewModel — viewer debug di
+    // pengaturan membaca store ini, jadi percakapan AI tab Tugas juga terlihat.
+    private val aiDebugStore = AiDebugStore()
+    private val codingPortalClient by lazy {
         val app = application as ShoppingApplication
-        val aiDebugStore = AiDebugStore()
-        val codingPortalClient = CodingPortalClient(
+        CodingPortalClient(
             apiKeyProvider = { app.apiKeyStore.readKey() },
             debugStore = aiDebugStore,
         )
+    }
+
+    private val viewModel: ShoppingListViewModel by viewModels {
+        val app = application as ShoppingApplication
         ShoppingListViewModel.factory(
             repository = app.repository,
             apiKeyStore = app.apiKeyStore,
@@ -40,6 +47,17 @@ class MainActivity : ComponentActivity() {
             receiptRepository = app.receiptRepository,
             receiptScanEngine = codingPortalClient,
             backupStore = app.backupStore,
+            photoStore = app.photoStore,
+        )
+    }
+
+    private val todoViewModel: TodoViewModel by viewModels {
+        val app = application as ShoppingApplication
+        TodoViewModel.factory(
+            repository = app.todoRepository,
+            apiKeyStore = app.apiKeyStore,
+            todoNluEngine = codingPortalClient,
+            photoStore = app.photoStore,
         )
     }
 
@@ -52,6 +70,7 @@ class MainActivity : ComponentActivity() {
             DaftarBelanjaTheme(themeMode = themeMode) {
                 ShoppingListScreen(
                     viewModel = viewModel,
+                    todoViewModel = todoViewModel,
                     voiceShoppingSignal = voiceShoppingSignal.intValue,
                     openMapsSignal = openMapsSignal.intValue,
                     askAnythingSignal = askAnythingSignal.intValue,

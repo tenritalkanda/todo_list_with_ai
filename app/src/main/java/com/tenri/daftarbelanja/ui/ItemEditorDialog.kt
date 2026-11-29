@@ -41,6 +41,9 @@ internal fun ItemEditorDialog(
     onSave: (String, Double?, String?) -> Unit,
     onEditExisting: (ShoppingItemEntity) -> Unit,
     onDismiss: () -> Unit,
+    photoName: String? = null,
+    onPhotoBytes: ((ByteArray) -> Unit)? = null,
+    onPhotoRemoved: (() -> Unit)? = null,
 ) {
     val initialItem = (target as? ItemEditorTarget.Edit)?.item
     var name by remember(target) { mutableStateOf(initialItem?.name.orEmpty()) }
@@ -98,6 +101,13 @@ internal fun ItemEditorDialog(
                         label = { Text("Satuan") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
+                    )
+                }
+                if (initialItem != null && onPhotoBytes != null && onPhotoRemoved != null) {
+                    PhotoPickerSection(
+                        photoModel = rememberPhotoFile(photoName),
+                        onPhotoBytes = onPhotoBytes,
+                        onPhotoRemoved = onPhotoRemoved,
                     )
                 }
                 error?.let { message ->

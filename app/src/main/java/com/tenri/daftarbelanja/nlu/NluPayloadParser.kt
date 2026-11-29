@@ -46,7 +46,12 @@ fun parseNluPayload(payload: String): ParsedNlu {
                 ?: "Perintahnya belum jelas. Bisa diulang dengan cara lain?",
         )
     }
-    if (dto.type != "actions") return ParsedNlu.Unknown
+    if (dto.type != "actions") {
+        // Model kadang menjawab unknown sambil tetap menulis pesan penolakan
+        // (mis. input jelas bukan barang belanja) — pesan itu tetap disampaikan.
+        val refusalMessage = dto.clarification?.takeIf { it.isNotBlank() }
+        return if (refusalMessage != null) ParsedNlu.Clarification(refusalMessage) else ParsedNlu.Unknown
+    }
 
     val actions = dto.actions.mapNotNull { action ->
         when (action.type) {

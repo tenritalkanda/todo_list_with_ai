@@ -135,4 +135,22 @@ class NluPayloadParserTest {
 
         assertTrue(result is ParsedNlu.Unknown)
     }
+    @Test
+    fun unknownTypeWithClarificationMessageSurfacesTheMessage() {
+        val payload = """
+            {
+              "type": "unknown",
+              "actions": [],
+              "clarification": "Itu kayaknya tugas, bukan barang belanja. Buka tab Tugas dulu ya."
+            }
+        """.trimIndent()
+
+        val result = parseNluPayload(payload)
+
+        assertTrue(result is ParsedNlu.Clarification)
+        assertEquals(
+            "Itu kayaknya tugas, bukan barang belanja. Buka tab Tugas dulu ya.",
+            (result as ParsedNlu.Clarification).message,
+        )
+    }
 }
