@@ -1,17 +1,41 @@
 # Daftar Belanja
 
-Voice-controlled shopping list for Android, in Bahasa Indonesia. Native Kotlin +
-Jetpack Compose (Material 3), Room persistence. Speak or type commands to
-add/edit/delete items, scan receipts, and search places in Google Maps.
+Voice-first Android app in Bahasa Indonesia. Native Kotlin + Jetpack Compose
+(Material 3), Room persistence. The name stuck, but the app has outgrown it:
+besides the shopping list it manages task lists, scans receipts, and looks up
+places in Google Maps.
 
-A second tab, **Tugas**, holds to-do lists: multiple named lists (with optional
-cover photos), each containing tasks with a title, optional photo, and done
-state. Voice/text commands there are interpreted as task operations — the AI
-context follows the screen you're on (list overview vs. inside a list), never
-guesswork. Shopping items can carry reference photos too. All photos are
-compressed on-device into app-private storage and travel inside the ZIP
-backup, so they survive moving to a new phone. Backups are a single `.zip`
-(manifest + photo files); legacy JSON backups still restore.
+## Features
+
+Three tabs, each with its own command input:
+
+- **Daftar Belanja** — add, edit, delete, and query shopping items ("tambahkan
+  beras lima kilo", "apa saja yang belum dibeli?"). Several items per command,
+  natural quantities/units, contextual follow-ups ("ubah jadi tiga kilo"),
+  optional reference photo per item, bought/pending grouping.
+- **Tugas** — multiple named task lists with optional cover photos, each task
+  with a title, optional photo, and done state. The AI context follows the
+  screen you're on (list overview vs. inside a list).
+- **Cari di Maps** — directions ("ke Monas", "rute tercepat ke ...") and place
+  searches ("SPBU terdekat", "apotek yang buka sekarang"). Parsed on-device
+  with regex — no API key needed, works offline — then opened in Google Maps.
+
+Shopping and task commands run through the Coding Portal API with your own API
+key, stored encrypted on-device. The receipt button on the shopping tab scans a
+receipt from camera or gallery: the AI extracts store, date, items, prices,
+discounts, and totals into a receipt history, and scans are saved as history
+only — they do not alter the shopping list.
+
+A home-screen widget offers three shortcuts: **Ask Anything** (focus the
+command field), **Search Map**, and **Voice Belanja** (start listening).
+
+Settings holds the API key, theme (system/light/dark), the last AI
+request/response for debugging, and backup/restore. Photos are compressed
+on-device into app-private storage. Backups are a single `.zip` (manifest +
+photo files) containing shopping items, receipts, task lists, photos, theme,
+and API key, so they survive moving to a new phone; restore replaces all
+current data, and legacy JSON backups still restore. The ZIP contains your API
+key — keep it private.
 
 ## Building and installing
 
